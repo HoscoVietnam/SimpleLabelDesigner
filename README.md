@@ -1,0 +1,153 @@
+# SLD — Simple Label Designer
+
+**Open-source label design and printing for Windows and Linux.**
+
+[English](README.md) · [Tiếng Việt](README.vi.md)
+
+![SLD — fixed asset label editor with sample data](docs/screenshots/hero-fixed-asset.png)
+
+SLD is a free, local-first label designer and print workstation for factory,
+warehouse, retail and office labels — from small desktop printers to industrial
+Zebra/Honeywell-class devices.
+
+## Repository layout
+
+```text
+.
+├── README.md / README.vi.md
+├── LICENSE / NOTICE / LICENSES
+├── docs/                 user manual, build guide, validation summary
+├── docs/screenshots/     hero screenshot
+└── src/                  Go, Wails, frontend and build sources
+```
+
+The public repository contains source and user-facing documentation only.
+Internal engineering specifications are kept in the private repository.
+
+## Product model
+
+- **SLD** — standalone desktop app for Windows and Linux, local-first.
+- **SLD-Network** — optional all-in-one Linux server for central design,
+  storage, connectors, RBAC and centralized print control.
+
+## Features
+
+- WYSIWYG designer with objects, rich text, images, tables, shapes, lines,
+  barcodes and QR codes.
+- 203/300 dpi output with Unicode/Vietnamese text, Noto Sans and system fonts.
+- A4/A5/A6/A7/Letter, 4×6, 2×3…6×8 and custom label stock.
+- Portrait/landscape, margins, columns/rows, gaps, page preview and multi-up
+  print.
+- Data binding with `{{field}}` in text, rich text, barcodes and table cells.
+- CSV/TSV/JSON/XLSX import; SQLite and SQL Server read-only queries.
+- TCP 9100, Windows spooler, Linux USB, file test sink.
+- Batch print, history, duplicate warning and best-effort cancellation.
+- File-watch and SQL-poll automations.
+- Local Integration API, disabled by default, bearer-token protected.
+- Template metadata, layers/groups, undo/redo, autosave and crash recovery.
+- ZPL/EPL/TSPL import into editable objects.
+- Export `.sld`, PNG, JPEG and PDF.
+
+## Quick start
+
+### Windows
+
+Download the installer or ZIP from
+[GitHub Releases](https://github.com/withcoresystem/SimpleLabelDesigner/releases).
+The per-user installer does not require administrator rights. Windows 10 22H2
+x64 and Windows 11 x64 are tested; WebView2 Runtime is required and handled by
+the installer.
+
+### Linux
+
+```bash
+chmod +x SLD-x86_64.AppImage
+./SLD-x86_64.AppImage
+# If FUSE is unavailable:
+./SLD-x86_64.AppImage --appimage-extract-and-run
+```
+
+### First label
+
+1. Open a template from `src/examples/` or create a blank label.
+2. Open **Data → Import CSV / JSON / Excel** and choose a sample dataset.
+3. Select a record and click **Use selected record**.
+4. Adjust the layout and click **Print**.
+
+See the [user manual](docs/manual.md) for the full workflow.
+
+## Example templates
+
+All examples are under `src/examples/`:
+
+| Example | Size | Data | Records |
+|---|---|---|---:|
+| IT asset A7 / CMDB | 74 × 105 mm | SQLite / JSON | 4 |
+| Fixed asset tag | 152.4 × 101.6 mm, 4×6 landscape | CSV | 50 |
+| Shipping label | 101.6 × 152.4 mm, 4×6 portrait | XLSX | 20 |
+| Product label | 101.6 × 152.4 mm, 4×6 portrait | JSON | 10 |
+
+## Build and test
+
+Requirements: Go 1.26+, Node.js 22+, Wails v2.17.x, and Linux
+GTK3/WebKitGTK development packages for the Linux build.
+
+```bash
+cd src
+
+node scripts/build-tokens.mjs
+cd frontend && npm ci && cd ..
+
+# First build generates frontend/wailsjs and frontend/dist.
+wails build -clean
+
+cd frontend && npm run check && cd ..
+go test ./...
+go vet ./...
+```
+
+Windows cross-build from Linux:
+
+```bash
+cd src
+wails build -platform windows/amd64 -skipbindings
+```
+
+Linux AppImage:
+
+```bash
+cd src
+bash scripts/build-appimage.sh
+```
+
+See [docs/build.md](docs/build.md) for details.
+
+## Documentation
+
+- [User manual](docs/manual.md)
+- [Build & test](docs/build.md)
+- [Validation summary](docs/validation.md)
+- [License](LICENSE)
+- [Third-party notices](THIRD_PARTY_NOTICES.md)
+- [Trademark policy](TRADEMARKS.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+
+## License
+
+Code is licensed under **GPL-3.0-or-later**. Documentation is CC BY 4.0;
+examples/templates are CC BY 4.0; sample data is CC0; fonts are under SIL OFL
+1.1.
+
+There is no CLA, no dual licensing, no open-core feature gate and no
+proprietary code in this repository.
+
+## Status and limitations
+
+- Windows 11 and Windows 10 22H2 x64 are tested.
+- Linux AppImage is tested on Fedora, AlmaLinux, openSUSE and Debian.
+- Windows unsigned builds may be blocked by Smart App Control on Windows 11;
+  Windows 10 has no SAC but SmartScreen/AppLocker/WDAC may apply.
+- Physical printer calibration, media sensors and vendor-specific drivers still
+  need testing on the actual printer.
+- macOS is out of scope.

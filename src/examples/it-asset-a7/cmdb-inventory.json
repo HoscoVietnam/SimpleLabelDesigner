@@ -1,0 +1,62 @@
+[
+  {
+    "asset_tag": "IT-0001",
+    "hostname": "WS-HN-001",
+    "serial": "SN-9F2A7C",
+    "model": "Dell Latitude 5440",
+    "cpu": "Intel Core i7-1355U",
+    "ram_gb": 16,
+    "disk_gb": 512,
+    "os": "Windows 11 Pro",
+    "owner": "Nguyễn Văn A",
+    "location": "Tầng 5 · Hà Nội",
+    "status": "In use",
+    "notes": "Laptop cấp cho phòng Kỹ thuật. Bảo hành đến 2027-08.",
+    "updated_at": "2026-12-01"
+  },
+  {
+    "asset_tag": "IT-0002",
+    "hostname": "WS-HN-014",
+    "serial": "SN-3B81D0",
+    "model": "HP EliteBook 840 G10",
+    "cpu": "Intel Core i5-1335U",
+    "ram_gb": 16,
+    "disk_gb": 1024,
+    "os": "Windows 11 Pro",
+    "owner": "Trần Thị B",
+    "location": "Tầng 3 · Hà Nội",
+    "status": "In use",
+    "notes": "Máy văn phòng, đã cài VPN và ERP client.",
+    "updated_at": "2026-12-02"
+  },
+  {
+    "asset_tag": "IT-0003",
+    "hostname": "SRV-DN-002",
+    "serial": "SN-77A1E4",
+    "model": "Dell PowerEdge R450",
+    "cpu": "Intel Xeon Silver 4310",
+    "ram_gb": 64,
+    "disk_gb": 4096,
+    "os": "Ubuntu Server 24.04 LTS",
+    "owner": "Phòng Hạ tầng",
+    "location": "Datacenter · Đà Nẵng",
+    "status": "Maintenance",
+    "notes": "Đang thay ổ RAID-1; dự kiến hoàn tất 2026-12-05.",
+    "updated_at": "2026-12-03"
+  },
+  {
+    "asset_tag": "IT-0004",
+    "hostname": "MAC-HCM-007",
+    "serial": "SN-C19F2A",
+    "model": "MacBook Pro 14 M3",
+    "cpu": "Apple M3 Pro",
+    "ram_gb": 18,
+    "disk_gb": 512,
+    "os": "macOS Sonoma 14.6",
+    "owner": "Lê Văn C",
+    "location": "Tầng 2 · TP. Hồ Chí Minh",
+    "status": "In use",
+    "notes": "Thiết bị thiết kế; đã cài Adobe Creative Cloud.",
+    "updated_at": "2026-12-03"
+  }
+]

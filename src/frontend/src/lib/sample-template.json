@@ -1,0 +1,300 @@
+{
+  "schemaVersion": 1,
+  "id": "tpl_demo_shipping",
+  "name": "Shipping demo 100x150",
+  "version": 1,
+  "size": {
+    "widthMm": 100,
+    "heightMm": 150
+  },
+  "dpi": 203,
+  "elements": [
+    {
+      "id": "frame",
+      "type": "rect",
+      "name": "Frame",
+      "x": 1,
+      "y": 1,
+      "w": 98,
+      "h": 148,
+      "rotation": 0,
+      "z": 0,
+      "style": {
+        "stroke": "#111827",
+        "strokeWidthMm": 0.3
+      }
+    },
+    {
+      "id": "topbar",
+      "type": "rect",
+      "name": "Header bar",
+      "x": 0,
+      "y": 0,
+      "w": 100,
+      "h": 16,
+      "rotation": 0,
+      "z": 1,
+      "style": {
+        "fill": "#111827"
+      }
+    },
+    {
+      "id": "brand",
+      "type": "text",
+      "name": "Brand",
+      "x": 8,
+      "y": 3,
+      "w": 60,
+      "h": 8,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 18,
+        "bold": true,
+        "align": "left",
+        "color": "#ffffff"
+      },
+      "text": "SLD"
+    },
+    {
+      "id": "brand-sub",
+      "type": "text",
+      "name": "Brand subtitle",
+      "x": 8,
+      "y": 10.5,
+      "w": 70,
+      "h": 4,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 7,
+        "align": "left",
+        "color": "#d1d5db"
+      },
+      "text": "SIMPLE LABEL DESIGNER"
+    },
+    {
+      "id": "ship-label",
+      "type": "text",
+      "name": "Ship to label",
+      "x": 8,
+      "y": 22,
+      "w": 40,
+      "h": 4,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 8,
+        "bold": true,
+        "align": "left",
+        "color": "#6b7280"
+      },
+      "text": "SHIP TO"
+    },
+    {
+      "id": "ship-name",
+      "type": "text",
+      "name": "Recipient",
+      "x": 8,
+      "y": 26,
+      "w": 84,
+      "h": 6,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 11,
+        "bold": true,
+        "align": "left",
+        "color": "#111827"
+      },
+      "text": "Nguyễn Văn A"
+    },
+    {
+      "id": "ship-address",
+      "type": "text",
+      "name": "Address",
+      "x": 8,
+      "y": 32,
+      "w": 84,
+      "h": 12,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 9,
+        "align": "left",
+        "color": "#111827"
+      },
+      "text": "123 Đường Lê Lợi, Phường Bến Nghé\nQuận 1, TP. Hồ Chí Minh"
+    },
+    {
+      "id": "order-label",
+      "type": "text",
+      "name": "Order label",
+      "x": 8,
+      "y": 48,
+      "w": 20,
+      "h": 4,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 8,
+        "align": "left",
+        "color": "#6b7280"
+      },
+      "text": "ORDER"
+    },
+    {
+      "id": "order-value",
+      "type": "text",
+      "name": "Order number",
+      "x": 8,
+      "y": 51,
+      "w": 40,
+      "h": 7,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 13,
+        "bold": true,
+        "align": "left",
+        "color": "#111827"
+      },
+      "text": "000123"
+    },
+    {
+      "id": "qty-label",
+      "type": "text",
+      "name": "Qty label",
+      "x": 60,
+      "y": 48,
+      "w": 12,
+      "h": 4,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 8,
+        "align": "left",
+        "color": "#6b7280"
+      },
+      "text": "QTY"
+    },
+    {
+      "id": "qty-value",
+      "type": "text",
+      "name": "Qty value",
+      "x": 60,
+      "y": 51,
+      "w": 20,
+      "h": 7,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 13,
+        "bold": true,
+        "align": "left",
+        "color": "#111827"
+      },
+      "text": "12"
+    },
+    {
+      "id": "barcode-main",
+      "type": "barcode",
+      "name": "Order barcode",
+      "x": 8,
+      "y": 64,
+      "w": 84,
+      "h": 18,
+      "rotation": 0,
+      "z": 3,
+      "style": {
+        "color": "#000000"
+      },
+      "barcode": {
+        "symbology": "code128",
+        "data": "SLD-2026-000123",
+        "showText": true
+      }
+    },
+    {
+      "id": "qr",
+      "type": "barcode",
+      "name": "Tracking QR",
+      "x": 58,
+      "y": 88,
+      "w": 34,
+      "h": 34,
+      "rotation": 0,
+      "z": 3,
+      "style": {
+        "color": "#000000"
+      },
+      "barcode": {
+        "symbology": "qr",
+        "data": "https://sld.local/o/000123"
+      }
+    },
+    {
+      "id": "lot",
+      "type": "text",
+      "name": "Lot",
+      "x": 8,
+      "y": 88,
+      "w": 44,
+      "h": 6,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 9,
+        "align": "left",
+        "color": "#111827"
+      },
+      "text": "LOT A26-001"
+    },
+    {
+      "id": "mfg",
+      "type": "text",
+      "name": "MFG date",
+      "x": 8,
+      "y": 95,
+      "w": 44,
+      "h": 6,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 9,
+        "align": "left",
+        "color": "#111827"
+      },
+      "text": "MFG 2026-12-02"
+    },
+    {
+      "id": "origin",
+      "type": "text",
+      "name": "Origin",
+      "x": 8,
+      "y": 102,
+      "w": 44,
+      "h": 6,
+      "rotation": 0,
+      "z": 2,
+      "style": {
+        "fontFamily": "Noto Sans",
+        "fontSizePt": 8,
+        "align": "left",
+        "color": "#6b7280"
+      },
+      "text": "Made in Vietnam"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+src/build/bin
+src/build/windows/installer/tmp
+src/frontend/dist
+src/frontend/wailsjs
+src/frontend/node_modules
+src/frontend/package.json.md5
+src/node_modules
+src/dist
+src/AppDir
+src/SLD.desktop
+src/sld.png
+src/jobs
+# Release binaries are uploaded as GitHub release assets. The AppImage is
+# larger than GitHub's 100 MiB per-file limit and is not committed to Git.
+dist/*.exe
+dist/*.AppImage
+dist/*.AppImage.zsync
+dist/*.zip
+dist/examples/
+*.log
+.DS_Store
+jobs

@@ -1,0 +1,51 @@
+﻿asset_tag,asset_name,machine_type,manufacturer,model,serial,location,department,status,purchase_date,warranty_until,maintenance_due,operator,capacity
+FA-2026-0001,CNC Milling Machine,Machining,DMG MORI,DMU 50,SN-20260001-00,A1-01,Machining,In Service,2022-01-12,2027-01-12,2026-12-15,Nguyễn Văn An,800 x 500 x 500 mm
+FA-2026-0002,CNC Turning Center,Machining,Mazak,QT-250,SN-20260002-01,A2-03,Machining,Maintenance Due,2022-02-16,2027-02-16,2026-12-18,Trần Thị Bình,Ø 320 x 700 mm
+FA-2026-0003,Injection Molding Machine,Molding,Engel,DUO 350,SN-20260003-02,B1-02,Production,Standby,2022-03-23,2027-03-23,2026-12-21,Lê Minh Cường,350 t
+FA-2026-0004,Belt Conveyor Line 1,Conveying,Siemens,BeltLine 1200,SN-20260004-03,B3-05,Production,Calibration Due,2022-04-27,2027-04-27,2026-12-24,Phạm Thu Dung,12 m/min
+FA-2026-0005,Screw Air Compressor,Utility,Atlas Copco,GA 75,SN-20260005-04,C1-01,Utility,In Service,2022-06-01,2027-06-01,2026-12-27,Hoàng Văn Em,7.5 kW
+FA-2026-0006,Process Chiller,Utility,Daikin,EWAD 450,SN-20260006-05,C2-04,Utility,Maintenance Due,2022-07-06,2027-07-06,2026-12-30,Vũ Thị Hoa,45 kW
+FA-2026-0007,Electric Forklift,Logistics,Toyota,8FBMT25,SN-20260007-06,D1-02,Logistics,Standby,2022-08-10,2027-08-10,2027-01-02,Đặng Quốc Huy,2.5 t
+FA-2026-0008,Pallet Wrapping Machine,Packaging,Signode,SPW-300,SN-20260008-07,D2-06,Packaging,Calibration Due,2022-09-14,2027-09-14,2027-01-05,Bùi Minh Khang,40 pallets/h
+FA-2026-0009,Automatic Labeling Machine,Packaging,Weber,LA-4050,SN-20260009-08,E1-03,Packaging,In Service,2022-10-19,2027-10-19,2027-01-08,Ngô Thị Lan,120 packs/min
+FA-2026-0010,Carton Packaging Line,Packaging,Bosch,PackLine 600,SN-20260010-09,E2-01,Packaging,Maintenance Due,2022-11-23,2027-11-23,2027-01-11,Đỗ Văn Nam,60 cartons/min
+FA-2026-0011,Robotic Welding Cell,Welding,Fanuc,ARC Mate 120iD,SN-20260011-10,A1-01,Production,Standby,2022-12-28,2027-12-28,2027-01-14,Nguyễn Văn An,6-axis / 20 kg
+FA-2026-0012,Robotic Painting Cell,Painting,ABB,IRB 5500,SN-20260012-11,A2-03,Production,Calibration Due,2023-02-01,2028-02-01,2027-01-17,Trần Thị Bình,6-axis / 15 kg
+FA-2026-0013,Fiber Laser Cutter,Cutting,Trumpf,TruLaser 3030,SN-20260013-12,B1-02,Machining,In Service,2023-03-08,2028-03-08,2027-01-20,Lê Minh Cường,6 kW
+FA-2026-0014,Hydraulic Press Brake,Forming,Amada,HG 1003,SN-20260014-13,B3-05,Machining,Maintenance Due,2023-04-12,2028-04-12,2027-01-23,Phạm Thu Dung,100 t
+FA-2026-0015,Plate Shearing Machine,Cutting,Bystronic,Xpert 40,SN-20260015-14,C1-01,Machining,Standby,2023-05-17,2028-05-17,2027-01-26,Hoàng Văn Em,4 mm
+FA-2026-0016,Hydraulic Press,Forming,Schuler,MSP 200,SN-20260016-15,C2-04,Machining,Calibration Due,2023-06-21,2028-06-21,2027-01-29,Vũ Thị Hoa,200 t
+FA-2026-0017,Steam Boiler,Utility,Miura,LX-300,SN-20260017-16,D1-02,Utility,In Service,2023-07-26,2028-07-26,2027-02-01,Đặng Quốc Huy,3 t/h
+FA-2026-0018,Cooling Tower,Utility,SPX,Marley 250,SN-20260018-17,D2-06,Utility,Maintenance Due,2023-08-30,2028-08-30,2027-02-04,Bùi Minh Khang,250 m³/h
+FA-2026-0019,Diesel Generator,Power,Cummins,C500D5,SN-20260019-18,E1-03,Utility,Standby,2023-10-04,2028-10-04,2027-02-07,Ngô Thị Lan,500 kVA
+FA-2026-0020,UPS Cabinet,Power,Eaton,93PM 80,SN-20260020-19,E2-01,Utility,Calibration Due,2023-11-08,2028-11-08,2027-02-10,Đỗ Văn Nam,80 kVA
+FA-2026-0021,Dust Collector,Utility,Nederman,FMC-12,SN-20260021-20,A1-01,Utility,In Service,2023-12-13,2028-12-13,2027-02-13,Nguyễn Văn An,"12,000 m³/h"
+FA-2026-0022,Rotary Screw Blower,Utility,Kaeser,Omega 55,SN-20260022-21,A2-03,Utility,Maintenance Due,2024-01-17,2029-01-17,2027-02-16,Trần Thị Bình,5.5 kW
+FA-2026-0023,Refrigerated Dryer,Utility,Atlas Copco,FD 260,SN-20260023-22,B1-02,Utility,Standby,2024-02-21,2029-02-21,2027-02-19,Lê Minh Cường,6.5 m³/min
+FA-2026-0024,Wastewater Treatment Unit,Utility,Veolia,BioPack 20,SN-20260024-23,B3-05,Utility,Calibration Due,2024-03-27,2029-03-27,2027-02-22,Phạm Thu Dung,20 m³/h
+FA-2026-0025,Mixing Tank,Processing,GEA,MT-3000,SN-20260025-24,C1-01,Production,In Service,2024-05-01,2029-05-01,2027-02-25,Hoàng Văn Em,"3,000 L"
+FA-2026-0026,Liquid Filling Machine,Filling,Krones,Volumetric 80,SN-20260026-25,C2-04,Packaging,Maintenance Due,2024-06-05,2029-06-05,2027-02-28,Vũ Thị Hoa,80 bottles/min
+FA-2026-0027,Capping Machine,Packaging,Krones,CapLine 120,SN-20260027-26,D1-02,Packaging,Standby,2024-07-10,2029-07-10,2027-03-03,Đặng Quốc Huy,120 caps/min
+FA-2026-0028,Carton Sealer,Packaging,3M,CaseSeal 30,SN-20260028-27,D2-06,Packaging,Calibration Due,2024-08-14,2029-08-14,2027-03-06,Bùi Minh Khang,30 cartons/min
+FA-2026-0029,Shrink Tunnel,Packaging,SMI,Shrink 2400,SN-20260029-28,E1-03,Packaging,In Service,2024-09-18,2029-09-18,2027-03-09,Ngô Thị Lan,2.4 m
+FA-2026-0030,Metal Detector,Quality,Mettler-Toledo,Safeline 800,SN-20260030-29,E2-01,Quality,Maintenance Due,2024-10-23,2029-10-23,2027-03-12,Đỗ Văn Nam,0.8 mm
+FA-2026-0031,Checkweigher,Quality,Ishida,DACS-G,SN-20260031-30,A1-01,Quality,Standby,2024-11-27,2029-11-27,2027-03-15,Nguyễn Văn An,0.1–5 kg
+FA-2026-0032,X-Ray Inspection System,Quality,YXLON,Y.MU2000,SN-20260032-31,A2-03,Quality,Calibration Due,2025-01-01,2030-01-01,2027-03-18,Trần Thị Bình,160 kV
+FA-2026-0033,Machine Vision Station,Quality,Cognex,In-Sight 2800,SN-20260033-32,B1-02,Quality,In Service,2025-02-05,2030-02-05,2027-03-21,Lê Minh Cường,5 MP
+FA-2026-0034,PLC Control Cabinet,Control,Siemens,S7-1500,SN-20260034-33,B3-05,Maintenance,Maintenance Due,2025-03-12,2030-03-12,2027-03-24,Phạm Thu Dung,IP54
+FA-2026-0035,HMI Operator Panel,Control,Siemens,Comfort 10,SN-20260035-34,C1-01,Maintenance,Standby,2025-04-16,2030-04-16,2027-03-27,Hoàng Văn Em,10 inch
+FA-2026-0036,Servo Drive Unit,Drive,Lenze,i950,SN-20260036-35,C2-04,Maintenance,Calibration Due,2025-05-21,2030-05-21,2027-03-30,Vũ Thị Hoa,2.2 kW
+FA-2026-0037,Variable Frequency Drive,Drive,Danfoss,FC-302,SN-20260037-36,D1-02,Maintenance,In Service,2025-06-25,2030-06-25,2027-04-02,Đặng Quốc Huy,7.5 kW
+FA-2026-0038,Induction Motor,Drive,WEG,W22 15kW,SN-20260038-37,D2-06,Maintenance,Maintenance Due,2025-07-30,2030-07-30,2027-04-05,Bùi Minh Khang,15 kW
+FA-2026-0039,Gearbox Assembly,Drive,SEW-EURODRIVE,X3K 40,SN-20260039-38,E1-03,Maintenance,Standby,2025-09-03,2030-09-03,2027-04-08,Ngô Thị Lan,1:40
+FA-2026-0040,Centrifugal Pump,Utility,Grundfos,NK 65,SN-20260040-39,E2-01,Utility,Calibration Due,2025-10-08,2030-10-08,2027-04-11,Đỗ Văn Nam,25 m³/h
+FA-2026-0041,Industrial Ventilation Fan,Utility,Systemair,AX 1800,SN-20260041-40,A1-01,Utility,In Service,2025-11-12,2030-11-12,2027-04-14,Nguyễn Văn An,"18,000 m³/h"
+FA-2026-0042,Overhead Crane,Lifting,Konecranes,CXT 10t,SN-20260042-41,A2-03,Warehouse,Maintenance Due,2025-12-17,2030-12-17,2027-04-17,Trần Thị Bình,10 t
+FA-2026-0043,Electric Hoist,Lifting,Konecranes,CXT 5t,SN-20260043-42,B1-02,Warehouse,Standby,2026-01-21,2031-01-21,2027-04-20,Lê Minh Cường,5 t
+FA-2026-0044,AGV Transport Robot,Logistics,MiR,MiR250,SN-20260044-43,B3-05,Logistics,Calibration Due,2026-02-25,2031-02-25,2027-04-23,Phạm Thu Dung,1.5 t
+FA-2026-0045,AMR Warehouse Robot,Logistics,OTTO,OTTO 1500,SN-20260045-44,C1-01,Logistics,In Service,2026-04-01,2031-04-01,2027-04-26,Hoàng Văn Em,1.0 t
+FA-2026-0046,Electric Stacker,Logistics,Jungheinrich,EJC 216,SN-20260046-45,C2-04,Logistics,Maintenance Due,2026-05-06,2031-05-06,2027-04-29,Vũ Thị Hoa,1.6 t
+FA-2026-0047,Dock Leveler,Loading,Kelley,DL-6x8,SN-20260047-46,D1-02,Warehouse,Standby,2026-06-10,2031-06-10,2027-05-02,Đặng Quốc Huy,6 t
+FA-2026-0048,Hydraulic Baler,Recycling,Bramidan,B5,SN-20260048-47,D2-06,Utility,Calibration Due,2026-07-15,2031-07-15,2027-05-05,Bùi Minh Khang,30 t/day
+FA-2026-0049,Industrial Shredder,Recycling,Lindner,Micromat 2000,SN-20260049-48,E1-03,Utility,In Service,2026-08-19,2031-08-19,2027-05-08,Ngô Thị Lan,2.2 kW
+FA-2026-0050,Effluent Transfer Pump,Utility,KSB,Amarex KRT,SN-20260050-49,E2-01,Utility,Maintenance Due,2026-09-23,2031-09-23,2027-05-11,Đỗ Văn Nam,45 m³/h
