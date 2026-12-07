@@ -31,6 +31,10 @@ export type BarcodeSymbology =
   | 'ean13'
   | 'ean8'
   | 'upca'
+  | 'upce'
+  | 'gs1-128'
+  | 'gs1databar'
+  | 'gs1databarlimited'
   | 'itf'
   | 'itf14'
   | 'codabar'
@@ -45,6 +49,9 @@ export interface BarcodeSpec {
   showText?: boolean
   quietZoneMm?: number
   errorCorrection?: 'L' | 'M' | 'Q' | 'H'
+  textSizeMm?: number
+  textOffsetMm?: number
+  guardBarHeightMm?: number
 }
 
 export interface LayerGroup {
@@ -157,6 +164,15 @@ export interface DocumentMetadata {
   custom?: Record<string, string>
 }
 
+export interface CodeRule {
+  pattern?: string
+  scope?: 'global' | 'template' | 'product' | 'lot'
+  start?: number
+  step?: number
+  padding?: number
+  reset?: 'never' | 'daily' | 'monthly' | 'yearly'
+}
+
 export interface SerialSettings {
   start?: number
   step?: number
@@ -173,6 +189,7 @@ export interface Template {
   layout?: LabelLayout
   metadata?: DocumentMetadata
   serial?: SerialSettings
+  code?: CodeRule
   groups?: LayerGroup[]
   elements: LabelElement[]
 }
@@ -240,6 +257,7 @@ export interface PrinterProfile {
   offsetYMm: number
   gapMm: number
   mediaType: 'gap' | 'blackmark' | 'continuous'
+  builtIn?: boolean
 }
 
 export interface PagePreview {
@@ -285,6 +303,19 @@ export interface PrintResult {
   copies: number
 }
 
+export interface TemplateLibraryItem {
+  id: string
+  name: string
+  path: string
+  modified: string
+  size: number
+  widthMm: number
+  heightMm: number
+  dpi: number
+  thumbnail?: string
+  error?: string
+}
+
 export interface DataTable {
   name: string
   columns: string[]
@@ -305,6 +336,8 @@ export interface Connector {
   query: string
   lastRun: string
   lastStatus: string
+  watermarkColumn: string
+  watermark: string
 }
 
 export interface DataSource {

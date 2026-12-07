@@ -111,3 +111,62 @@ func TestPrintUsesSavedPrinterOverride(t *testing.T) {
 		t.Fatal("timeout waiting for print job")
 	}
 }
+
+func TestAppCustomPrinterProfile(t *testing.T) {
+	a := NewApp()
+	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer db.Close()
+	a.store = db
+
+	saved, err := a.SavePrinterProfile(print.Profile{
+		ID: "", Name: "Shelf label TSPL", Protocol: "tspl", Mode: "native",
+		Address: "10.0.0.20:9100", DPI: 300, Darkness: 10, Speed: 5,
+		WidthMM: 60, HeightMM: 40, GapMM: 2, MediaType: "gap",
+	})
+	if err != nil {
+		t.Fatalf("SavePrinterProfile: %v", err)
+	}
+	if saved.ID == "" || saved.BuiltIn || saved.Protocol != "tspl" || saved.WidthMM != 60 {
+		t.Fatalf("custom saved = %#v", saved)
+	}
+
+	profiles := a.GetPrinterProfiles()
+	found := false
+	for _, p := range profiles {
+		if p.ID == saved.ID {
+			found = true
+			if p.Name != "Shelf label TSPL" || p.HeightMM != 40 {
+				t.Fatalf("custom profile = %#v", p)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("custom profile not listed")
+	}
+
+	if err := a.SetDefaultPrinter(saved.ID); err != nil {
+		t.Fatalf("SetDefaultPrinter(custom): %v", err)
+	}
+	if got := a.GetDefaultPrinter(); got != saved.ID {
+		t.Fatalf("default = %q, want %q", got, saved.ID)
+	}
+	if got, ok := a.profileFor(saved.ID); !ok || got.WidthMM != 60 {
+		t.Fatalf("profileFor(custom) = %#v, %v", got, ok)
+	}
+
+	if err := a.DeletePrinterProfile(saved.ID); err != nil {
+		t.Fatalf("DeletePrinterProfile: %v", err)
+	}
+	if _, ok := a.profileFor(saved.ID); ok {
+		t.Fatal("custom profile still resolves after delete")
+	}
+	if got := a.GetDefaultPrinter(); got != "" {
+		t.Fatalf("default after delete = %q", got)
+	}
+	if err := a.DeletePrinterProfile("zebra-zpl-203"); err == nil {
+		t.Fatal("expected built-in delete error")
+	}
+}

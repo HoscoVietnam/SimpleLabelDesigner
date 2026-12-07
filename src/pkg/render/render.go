@@ -317,6 +317,28 @@ func drawRect(dc *gg.Context, x, y, w, h float64, st label.Style, pxPerMM float6
 	}
 }
 
+// inkBounds returns the glyph ink top and bottom relative to the baseline.
+// Negative top means above the baseline; positive bottom means below it.
+func inkBounds(face font.Face, text string) (top, bottom float64) {
+	found := false
+	for _, r := range text {
+		b, _, ok := face.GlyphBounds(r)
+		if !ok {
+			continue
+		}
+		t := float64(b.Min.Y) / 64
+		v := float64(b.Max.Y) / 64
+		if !found || t < top {
+			top = t
+		}
+		if !found || v > bottom {
+			bottom = v
+		}
+		found = true
+	}
+	return top, bottom
+}
+
 func drawText(dc *gg.Context, el label.Element, x, y, w, h, pxPerMM float64) error {
 	sizePt := el.Style.FontSizePt
 	if sizePt <= 0 {
@@ -349,13 +371,24 @@ func drawText(dc *gg.Context, el label.Element, x, y, w, h, pxPerMM float64) err
 	}
 	totalH := float64(len(lines))*lineHeight*lineSpacing - (lineSpacing-1)*lineHeight
 
-	ty := y
+	// Align the actual glyph ink, not the font line box. This matters for
+	// table rows where the cap height and line height differ noticeably.
+	inkTop, inkBottom := inkBounds(face, strings.Join(lines, ""))
+	lineCount := len(lines)
+	inkHeight := float64(lineCount-1)*lineHeight*lineSpacing + (inkBottom - inkTop)
+	if inkHeight <= 0 {
+		inkHeight = totalH
+	}
+	var firstBaseline float64
 	switch el.Style.VerticalAlign {
 	case "middle":
-		ty = y + (h-totalH)/2
+		firstBaseline = y + (h-inkHeight)/2 - inkTop
 	case "bottom":
-		ty = y + h - totalH
+		firstBaseline = y + h - (float64(lineCount-1)*lineHeight*lineSpacing + inkBottom)
+	default:
+		firstBaseline = y - inkTop
 	}
+	ty := firstBaseline - lineHeight
 	if el.Style.Superscript {
 		ty -= sizePx * 0.38
 	} else if el.Style.Subscript {
@@ -416,6 +449,9 @@ func drawBarcode(dc *gg.Context, el label.Element, x, y, w, h, pxPerMM float64) 
 	captionH := 0.0
 	if el.Barcode.ShowText {
 		captionSize := math.Min(3.6*pxPerMM, h*0.22)
+		if el.Barcode.TextSizeMM > 0 {
+			captionSize = el.Barcode.TextSizeMM * pxPerMM
+		}
 		captionH = captionSize * 1.35
 	}
 	availH := h - captionH
@@ -445,6 +481,8 @@ func drawBarcode(dc *gg.Context, el label.Element, x, y, w, h, pxPerMM float64) 
 	xdraw.NearestNeighbor.Scale(dst, dst.Bounds(), bc, bounds, xdraw.Over, nil)
 	dc.DrawImage(dst, int(math.Round(x+(w-float64(tw))/2)), int(math.Round(y+(availH-float64(th))/2)))
 
+	drawGuardBars(dc, el, x, y, w, availH, pxPerMM)
+
 	if el.Barcode.ShowText && captionH > 0 {
 		sizePx := captionH / 1.35
 		face, err := fontFace("", false, false, sizePx)
@@ -457,9 +495,45 @@ func drawBarcode(dc *gg.Context, el label.Element, x, y, w, h, pxPerMM float64) 
 			c = color.Black
 		}
 		dc.SetColor(c)
-		dc.DrawStringWrapped(el.Barcode.Data, x, y+availH, 0, 0, w, 1.0, gg.AlignCenter)
+		textY := y + availH + el.Barcode.TextOffsetMM*pxPerMM
+		dc.DrawStringWrapped(el.Barcode.Data, x, textY, 0, 0, w, 1.0, gg.AlignCenter)
 	}
 	return nil
+}
+
+// drawGuardBars extends EAN/UPC guard bars into the human-readable text area.
+// The barcode itself is drawn by the encoder; this only overlays the three
+// guard groups so the digits can sit between them.
+func drawGuardBars(dc *gg.Context, el label.Element, x, y, w, availH, pxPerMM float64) {
+	if el.Barcode == nil || el.Barcode.GuardBarHeightMM <= 0 || !el.Barcode.ShowText {
+		return
+	}
+	sym := strings.ToLower(el.Barcode.Symbology)
+	var total, start, middle, end int
+	switch sym {
+	case "ean13", "upca":
+		total, start, middle, end = 95, 3, 5, 3
+	case "ean8":
+		total, start, middle, end = 67, 3, 5, 3
+	default:
+		return
+	}
+	module := w / float64(total)
+	if module <= 0 {
+		return
+	}
+	extension := el.Barcode.GuardBarHeightMM * pxPerMM
+	if extension <= 0 {
+		return
+	}
+	dc.SetColor(color.Black)
+	bar := func(left, modules int) {
+		dc.DrawRectangle(x+float64(left)*module, y+availH, float64(modules)*module, extension)
+		dc.Fill()
+	}
+	bar(0, start)
+	bar((total-middle)/2, middle)
+	bar(total-end, end)
 }
 
 func EncodeBarcode(b *label.Barcode) (barcode.Barcode, error) {
@@ -471,7 +545,9 @@ func EncodeBarcode(b *label.Barcode) (barcode.Barcode, error) {
 	case "code128":
 		return code128.Encode(data)
 	case "code39":
-		return code39.Encode(data, true, false)
+		// Code 39 check digits are optional and many scanners transmit them as
+		// data. Keep the symbol exactly as the user entered it.
+		return code39.Encode(data, false, false)
 	case "code93":
 		return code93.Encode(data, true, false)
 	case "ean13", "ean":
@@ -483,6 +559,14 @@ func EncodeBarcode(b *label.Barcode) (barcode.Barcode, error) {
 			data = "0" + data
 		}
 		return ean.Encode(data)
+	case "upce", "upc-e":
+		return encodeUPCE(data)
+	case "gs1-128", "gs1128", "gs1_128":
+		return encodeGS1_128(data)
+	case "gs1databar", "databar", "rss14":
+		return encodeGS1DataBarOmni(data)
+	case "gs1databarlimited", "databarlimited":
+		return encodeGS1DataBarLimited(data)
 	case "itf", "interleaved2of5":
 		return twooffive.Encode(data, true)
 	case "itf14", "ean14":
@@ -499,7 +583,7 @@ func EncodeBarcode(b *label.Barcode) (barcode.Barcode, error) {
 		}
 		return twooffive.Encode(code, true)
 	case "codabar":
-		return codabar.Encode(data)
+		return encodeCodabar(data)
 	case "qr":
 		return qr.Encode(data, qrErrorCorrection(b.ErrorCorrection), qr.Auto)
 	case "datamatrix":
@@ -511,6 +595,33 @@ func EncodeBarcode(b *label.Barcode) (barcode.Barcode, error) {
 	default:
 		return nil, fmt.Errorf("unsupported symbology %q", b.Symbology)
 	}
+}
+
+// encodeCodabar normalizes optional start/stop characters. Codabar requires
+// 2-3 framing characters; users often enter only the body or omit the stop.
+func encodeCodabar(data string) (barcode.Barcode, error) {
+	data = strings.ToUpper(strings.TrimSpace(data))
+	if data == "" {
+		return nil, fmt.Errorf("Codabar data is empty")
+	}
+	isFrame := func(c byte) bool { return c >= 'A' && c <= 'D' }
+	if !isFrame(data[0]) {
+		data = "A" + data
+	}
+	if !isFrame(data[len(data)-1]) {
+		data += "A"
+	}
+	if len(data) < 3 {
+		return nil, fmt.Errorf("Codabar needs data between start and stop characters")
+	}
+	for i := 1; i < len(data)-1; i++ {
+		c := data[i]
+		if (c >= '0' && c <= '9') || strings.ContainsRune("-$:/.+", rune(c)) {
+			continue
+		}
+		return nil, fmt.Errorf("Codabar contains invalid character %q", c)
+	}
+	return codabar.Encode(data)
 }
 
 func qrErrorCorrection(value string) qr.ErrorCorrectionLevel {

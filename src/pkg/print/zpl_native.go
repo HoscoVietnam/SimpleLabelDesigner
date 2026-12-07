@@ -129,6 +129,9 @@ func zplBarcode(b *strings.Builder, el label.Element, x, y, w, h, pxPerMM float6
 	if el.Barcode == nil || el.Barcode.Data == "" || strings.ContainsAny(el.Barcode.Data, "^~\\") {
 		return errNativeUnsupported
 	}
+	if el.Barcode.TextSizeMM > 0 || el.Barcode.TextOffsetMM != 0 || el.Barcode.GuardBarHeightMM > 0 {
+		return errNativeUnsupported
+	}
 	if normalizeColor(el.Style.Color) == "white" {
 		return errNativeUnsupported
 	}

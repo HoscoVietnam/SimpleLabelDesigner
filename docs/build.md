@@ -7,7 +7,8 @@ stated otherwise.
 
 - Go 1.26+ (tested with 1.27.4)
 - Node.js 22+ (tested with 24.x)
-- Wails v2.17.x
+- Wails v2.17.x (`go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1`)
+- NSIS 3.12+ for the Windows installer
 - Linux: `gcc`, `pkg-config`, GTK3 and WebKit2GTK development packages
 
 ## Frontend
@@ -39,6 +40,41 @@ go test ./...
 go vet ./...
 ```
 
+## CLI
+
+Build the headless CLI for the current platform:
+
+```bash
+cd src
+go build -trimpath -ldflags="-s -w" -o build/bin/sld-cli ./cmd/sld-cli
+```
+
+Windows cross-build:
+
+```bash
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
+  -o build/bin/sld-cli.exe ./cmd/sld-cli
+```
+
+Examples:
+
+```bash
+./build/bin/sld-cli printers
+./build/bin/sld-cli print \
+  --template examples/shipping-label-4x6/shipping-label-4x6.sld \
+  --data examples/shipping-label-4x6/shipping-orders.xlsx \
+  --printer zebra-zpl-203 \
+  --address file:/tmp/job.zpl \
+  --index 1 --json
+
+./build/bin/sld-cli export \
+  --template examples/shipping-label-4x6/shipping-label-4x6.sld \
+  --data examples/shipping-label-4x6/shipping-orders.xlsx \
+  --format svg --output /tmp/label.svg --index 1
+```
+
+The CLI uses the same template, dataset, render and print packages as the GUI.
+
 ## Linux build
 
 ```bash
@@ -52,23 +88,10 @@ Output:
 src/build/bin/sld
 ```
 
-## Windows cross-build from Linux
-
-```bash
-cd src
-wails build -platform windows/amd64 -skipbindings
-```
-
-Output:
-
-```text
-src/build/bin/sld.exe
-```
-
-Windows release, installer and signing notes are maintained in the private
-release process; the public source does not include a prebuilt installer.
-
 ## AppImage
+
+The AppImage script reads the version from `wails.json` and writes a versioned
+file:
 
 ```bash
 cd src
@@ -78,9 +101,102 @@ bash scripts/build-appimage.sh
 Output:
 
 ```text
-src/dist/SLD-x86_64.AppImage
+src/dist/SLD-<version>-linux-x64.AppImage
 src/dist/examples/
 ```
+
+For SLD 1.1.0:
+
+```text
+src/dist/SLD-1.1.0-linux-x64.AppImage
+```
+
+The AppImage bundles GTK3, WebKitGTK 4.0 and the WebKit helper processes. It is
+larger than GitHub's 100 MiB Git file limit, so upload it as a GitHub release
+asset rather than committing it.
+
+## Windows cross-build
+
+Generate Wails bindings with a Linux build first, then cross-build:
+
+```bash
+cd src
+wails build -platform windows/amd64 -skipbindings
+```
+
+Build the CLI, service wrapper and tray too:
+
+```bash
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
+  -o build/bin/sld-cli.exe ./cmd/sld-cli
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
+  -o build/bin/sld-service.exe ./cmd/sld-service
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" \
+  -o build/bin/sld-tray.exe ./cmd/sld-tray
+```
+
+## Windows installer
+
+One NSIS installer handles both scopes:
+
+```bash
+cd src
+make build-installer-windows
+```
+
+or manually:
+
+```bash
+cd src/build/windows/installer
+makensis \
+  -DARG_WAILS_AMD64_BINARY="$PWD/../../bin/sld.exe" \
+  -DARG_WAILS_CLI_BINARY="$PWD/../../bin/sld-cli.exe" \
+  -DARG_WAILS_SERVICE_BINARY="$PWD/../../bin/sld-service.exe" \
+  -DARG_WAILS_TRAY_BINARY="$PWD/../../bin/sld-tray.exe" \
+  project.nsi
+```
+
+Output:
+
+```text
+src/build/bin/SLD-amd64-installer.exe
+```
+
+Installer behavior:
+
+- The EXE manifest is `asInvoker`; setup starts without UAC.
+- The scope page offers **Only me** (default) and **All users**.
+- Only me installs under `%LOCALAPPDATA%\Programs\Simple Label Designer`, adds
+  `bin` to the user PATH, creates a current-user tray Startup shortcut and does
+  not install the Windows service.
+- All users relaunches with `runas /AllUsers`; Windows asks for administrator
+  approval at that point. It installs under
+  `%ProgramFiles%\Simple Label Designer`, registers `SLDService`, creates
+  `%PROGRAMDATA%\SLD\shared\templates`, adds `bin` to the machine PATH and
+  creates an all-users tray Startup shortcut.
+- The finish page recommends a restart so the tray/service startup entries take
+  effect. Restart later is the default.
+- Uninstall removes the service, PATH entry, shortcuts and installation
+  directory, but keeps `%APPDATA%\SLD`.
+
+Rename the built installer before publishing:
+
+```text
+SLD-<version>-win-x64-setup.exe
+```
+
+## Release assets
+
+For a public release, upload these files to GitHub Releases:
+
+```text
+SLD-<version>-win-x64-setup.exe
+SLD-<version>-linux-x64.AppImage
+SHA256SUMS
+```
+
+Keep `dist/RELEASE_NOTES.md` and `dist/SHA256SUMS` in the repository. Do not
+commit the AppImage to Git; it exceeds GitHub's per-file Git limit.
 
 ## Virtual printer
 

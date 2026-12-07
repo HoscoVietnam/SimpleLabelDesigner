@@ -8,18 +8,18 @@ func testVault(key string) *Vault {
 
 func TestEncryptDecrypt(t *testing.T) {
 	v := testVault("0123456789abcdef0123456789abcdef")
-	enc, err := v.Encrypt("TestPass!2026")
+	enc, err := v.Encrypt("correct horse battery staple")
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	if enc == "" || enc == "TestPass!2026" {
+	if enc == "" || enc == "correct horse battery staple" {
 		t.Fatal("secret was not encrypted")
 	}
 	got, err := v.Decrypt(enc)
 	if err != nil {
 		t.Fatalf("Decrypt: %v", err)
 	}
-	if got != "TestPass!2026" {
+	if got != "correct horse battery staple" {
 		t.Fatalf("got %q", got)
 	}
 	other := testVault("abcdef0123456789abcdef0123456789")

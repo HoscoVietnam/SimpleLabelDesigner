@@ -25,6 +25,7 @@ type Template struct {
 	Layout        *Layout         `json:"layout,omitempty"`
 	Metadata      *Metadata       `json:"metadata,omitempty"`
 	Serial        *SerialSettings `json:"serial,omitempty"`
+	Code          *CodeRule       `json:"code,omitempty"`
 	Groups        []Group         `json:"groups,omitempty"`
 	Elements      []Element       `json:"elements"`
 }
@@ -36,6 +37,18 @@ type SerialSettings struct {
 	Start   int `json:"start,omitempty"`
 	Step    int `json:"step,omitempty"`
 	Padding int `json:"padding,omitempty"`
+}
+
+// CodeRule generates a per-record code such as a lot or serial number.
+// Pattern supports data fields plus {{seq}}, {{seq:6}}, {{date:YYMMDD}} and
+// {{check}}. The result is available to elements as {{code}}.
+type CodeRule struct {
+	Pattern string `json:"pattern,omitempty"`
+	Scope   string `json:"scope,omitempty"` // global | template | product | lot
+	Start   int    `json:"start,omitempty"`
+	Step    int    `json:"step,omitempty"`
+	Padding int    `json:"padding,omitempty"`
+	Reset   string `json:"reset,omitempty"` // never | daily | monthly | yearly
 }
 
 // Group is a named set of elements that move, lock and hide together.
@@ -260,11 +273,14 @@ type Style struct {
 
 // Barcode describes a 1D/2D symbol.
 type Barcode struct {
-	Symbology       string  `json:"symbology"` // code128 | code39 | ean13 | qr | datamatrix
-	Data            string  `json:"data"`
-	ShowText        bool    `json:"showText,omitempty"`
-	QuietZoneMM     float64 `json:"quietZoneMm,omitempty"`
-	ErrorCorrection string  `json:"errorCorrection,omitempty"` // QR: L | M | Q | H
+	Symbology        string  `json:"symbology"` // code128 | code39 | ean13 | qr | datamatrix
+	Data             string  `json:"data"`
+	ShowText         bool    `json:"showText,omitempty"`
+	QuietZoneMM      float64 `json:"quietZoneMm,omitempty"`
+	ErrorCorrection  string  `json:"errorCorrection,omitempty"`  // QR: L | M | Q | H
+	TextSizeMM       float64 `json:"textSizeMm,omitempty"`       // 0 = automatic
+	TextOffsetMM     float64 `json:"textOffsetMm,omitempty"`     // gap below bars
+	GuardBarHeightMM float64 `json:"guardBarHeightMm,omitempty"` // EAN/UPC guard extension
 }
 
 // Clone returns a deep copy safe for editing.
@@ -291,6 +307,10 @@ func (t *Template) Clone() *Template {
 	if t.Serial != nil {
 		serial := *t.Serial
 		out.Serial = &serial
+	}
+	if t.Code != nil {
+		code := *t.Code
+		out.Code = &code
 	}
 	if len(t.Groups) > 0 {
 		out.Groups = append([]Group(nil), t.Groups...)

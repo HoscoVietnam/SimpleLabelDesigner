@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +27,7 @@ import (
 	sldapi "github.com/withcoresystem/sld/internal/api"
 	"github.com/withcoresystem/sld/internal/branding"
 	"github.com/withcoresystem/sld/internal/secret"
+	"github.com/withcoresystem/sld/internal/status"
 	"github.com/withcoresystem/sld/internal/store"
 	"github.com/withcoresystem/sld/pkg/dataset"
 	sldexport "github.com/withcoresystem/sld/pkg/export"
@@ -181,6 +184,38 @@ func (a *App) beforeClose(_ context.Context) bool {
 	return true
 }
 
+// startHeadless initializes the app without Wails for service/CLI mode.
+func (a *App) startHeadless() error {
+	a.ctx = context.Background()
+	path, err := store.DefaultPath()
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(path)
+	if err != nil {
+		return err
+	}
+	a.store = st
+	a.workspacePath = path
+	if dir, err := os.UserConfigDir(); err == nil {
+		a.configDir = filepath.Join(dir, "SLD")
+	}
+	if vault, err := secret.Load(); err == nil {
+		a.vault = vault
+	}
+	if token, err := sldapi.LoadToken(); err == nil {
+		a.apiToken = token
+	}
+	if enabled, _ := a.store.GetSetting(integrationAPISettingKey); enabled == "1" {
+		if err := a.startIntegrationAPI(); err != nil {
+			log.Printf("integration API start: %v", err)
+		}
+	}
+	go a.connectorLoop()
+	a.writeStatus("running", "Headless service ready")
+	return nil
+}
+
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 
@@ -238,9 +273,21 @@ func (a *App) startup(ctx context.Context) {
 	if err := registerFileAssociation(); err != nil {
 		log.Printf("register .sld association: %v", err)
 	}
+	a.writeStatus("running", "Ready")
+}
+
+func (a *App) writeStatus(state, message string) {
+	if a == nil {
+		return
+	}
+	_ = status.Write(status.Status{
+		State: state, Message: message, Version: appVersion,
+		PID: os.Getpid(),
+	})
 }
 
 func (a *App) shutdown(_ context.Context) {
+	a.writeStatus("stopped", "Service stopped")
 	if a.connectorStop != nil {
 		close(a.connectorStop)
 		a.connectorStop = nil
@@ -289,32 +336,17 @@ func (a *App) OpenTemplatePath(path string) (*label.Template, error) {
 }
 
 func (a *App) openTemplatePath(path string, emit bool) (*label.Template, error) {
-	if strings.EqualFold(filepath.Ext(path), ".btw") {
-		return nil, fmt.Errorf("BarTender .btw is proprietary and cannot be read; export PDF/PNG or printer code from BarTender instead")
-	}
-	data, err := os.ReadFile(path)
+	t, err := readTemplateFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var t label.Template
-	if err := json.Unmarshal(data, &t); err != nil {
-		return nil, fmt.Errorf("invalid .sld template: %w", err)
-	}
-	if t.Size.WidthMM <= 0 || t.Size.HeightMM <= 0 {
-		return nil, fmt.Errorf("invalid template size")
-	}
-	if t.SchemaVersion == 0 {
-		t.SchemaVersion = 1
-	}
-	label.EnsureLayout(&t)
 	t.Name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-
 	a.mu.Lock()
 	a.template = t.Clone()
 	a.currentPath = path
 	a.mu.Unlock()
 	if a.store != nil {
-		if err := a.store.SaveTemplate(&t); err != nil {
+		if err := a.store.SaveTemplate(t); err != nil {
 			log.Printf("store opened template: %v", err)
 		}
 	}
@@ -334,9 +366,14 @@ func (a *App) ExportTemplateFile(t *label.Template) (string, error) {
 	if name == "" {
 		name = "label"
 	}
+	folder := a.templateFolderPath()
+	if folder != "" {
+		_ = os.MkdirAll(folder, 0o755)
+	}
 	path, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
-		Title:           "Export label template",
-		DefaultFilename: name + ".sld",
+		Title:            "Export label template",
+		DefaultFilename:  name + ".sld",
+		DefaultDirectory: folder,
 		Filters: []wailsruntime.FileFilter{
 			{DisplayName: "Simple Label Designer (*.sld)", Pattern: "*.sld"},
 		},
@@ -378,6 +415,123 @@ func (a *App) ExportPage(t *label.Template, data map[string]any, format string) 
 	return a.ExportPageAt(t, data, format, 0)
 }
 
+// ExportPages renders every record and saves a multi-page PDF or a ZIP of
+// PNG/JPEG files.
+func (a *App) ExportPages(t *label.Template, rows []map[string]any, format string) (string, error) {
+	return a.exportPages(t, rows, format, 1, len(rows), false)
+}
+
+// ExportPagesRange renders records start..end (1-based, inclusive) and saves a
+// multi-page PDF or a ZIP of PNG/JPEG files.
+func (a *App) ExportPagesRange(t *label.Template, rows []map[string]any, format string, start, end int) (string, error) {
+	if len(rows) == 0 {
+		return "", fmt.Errorf("no records to export")
+	}
+	if start < 1 {
+		start = 1
+	}
+	if end < 1 || end > len(rows) {
+		end = len(rows)
+	}
+	if start > end {
+		return "", fmt.Errorf("export range %d-%d is invalid", start, end)
+	}
+	return a.exportPages(t, rows, format, start, end, true)
+}
+
+func (a *App) exportPages(t *label.Template, rows []map[string]any, format string, start, end int, forceRange bool) (string, error) {
+	if t == nil {
+		t = a.CurrentTemplate()
+	}
+	if t == nil {
+		return "", fmt.Errorf("template is nil")
+	}
+	if len(rows) == 0 {
+		return "", fmt.Errorf("no records to export")
+	}
+	if start < 1 {
+		start = 1
+	}
+	if end < 1 || end > len(rows) {
+		end = len(rows)
+	}
+	if start > end {
+		return "", fmt.Errorf("export range %d-%d is invalid", start, end)
+	}
+	resolvedRows := make([]map[string]any, end-start+1)
+	for i, row := range rows[start-1 : end] {
+		resolved, err := a.resolveCodeData(t, row, start-1+i, false)
+		if err != nil {
+			return "", err
+		}
+		resolvedRows[i] = resolved
+	}
+	payload, ext, err := sldexport.BytesAllFrom(t, resolvedRows, format, exportBaseName(t.Name), start-1)
+	if err != nil {
+		return "", err
+	}
+	name := exportDefaultName(t.Name, format, ext, start, end, len(rows), forceRange)
+	var filters []wailsruntime.FileFilter
+	switch strings.ToLower(format) {
+	case "pdf":
+		filters = []wailsruntime.FileFilter{{DisplayName: "PDF document (*.pdf)", Pattern: "*.pdf"}}
+	case "png", "jpeg", "jpg", "svg":
+		filters = []wailsruntime.FileFilter{{DisplayName: "ZIP archive (*.zip)", Pattern: "*.zip"}}
+	default:
+		return "", fmt.Errorf("unsupported export format %q", format)
+	}
+	title := "Export all records"
+	if forceRange || start > 1 || end < len(rows) {
+		title = "Export records " + strconv.Itoa(start) + "-" + strconv.Itoa(end)
+	}
+	path, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
+		Title:           title,
+		DefaultFilename: name,
+		Filters:         filters,
+	})
+	if err != nil {
+		return "", err
+	}
+	if path == "" {
+		return "", nil
+	}
+	if !strings.EqualFold(filepath.Ext(path), "."+ext) {
+		path += "." + ext
+	}
+	if err := os.WriteFile(path, payload, 0o644); err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	a.currentPath = path
+	a.mu.Unlock()
+	return path, nil
+}
+
+// exportDefaultName builds a collision-free save name: all-records exports get
+// "-all", selections get their inclusive record span, and ZIP exports include
+// the image format because PNG/SVG/JPEG all share the .zip extension.
+func exportDefaultName(templateName, format, ext string, start, end, total int, forceRange bool) string {
+	base := exportBaseName(templateName)
+	scope := "all"
+	if forceRange || start > 1 || end < total {
+		scope = strconv.Itoa(start) + "-" + strconv.Itoa(end)
+	}
+	name := base + "-" + scope
+	if strings.EqualFold(ext, "zip") {
+		tag := strings.ToLower(strings.TrimSpace(format))
+		switch tag {
+		case "jpg":
+			tag = "jpeg"
+		case "":
+			tag = "png"
+		}
+		if tag != "" {
+			name += "-" + tag
+		}
+	}
+	return name + "." + ext
+}
+
 // ExportPageAt is ExportPage with the record index used by {{serial}}.
 func (a *App) ExportPageAt(t *label.Template, data map[string]any, format string, index int) (string, error) {
 	if t == nil {
@@ -385,6 +539,9 @@ func (a *App) ExportPageAt(t *label.Template, data map[string]any, format string
 	}
 	if t == nil {
 		return "", fmt.Errorf("template is nil")
+	}
+	if resolved, err := a.resolveCodeData(t, data, index, false); err == nil {
+		data = resolved
 	}
 	payload, ext, err := sldexport.BytesAt(t, data, format, index)
 	if err != nil {
@@ -397,6 +554,8 @@ func (a *App) ExportPageAt(t *label.Template, data map[string]any, format string
 		filters = []wailsruntime.FileFilter{{DisplayName: "PNG image (*.png)", Pattern: "*.png"}}
 	case "jpeg", "jpg":
 		filters = []wailsruntime.FileFilter{{DisplayName: "JPEG image (*.jpg)", Pattern: "*.jpg;*.jpeg"}}
+	case "svg":
+		filters = []wailsruntime.FileFilter{{DisplayName: "SVG vector (*.svg)", Pattern: "*.svg"}}
 	case "pdf":
 		filters = []wailsruntime.FileFilter{{DisplayName: "PDF document (*.pdf)", Pattern: "*.pdf"}}
 	default:
@@ -518,12 +677,15 @@ func (a *App) FindTemplate(idOrName string) (*label.Template, error) {
 			return t, nil
 		}
 	}
+	if t, _ := a.findTemplateInFolder(idOrName); t != nil {
+		return t, nil
+	}
 	return nil, fmt.Errorf("template %q not found", idOrName)
 }
 
-// PrinterProfiles returns built-in printer profiles (API service method).
+// PrinterProfiles returns all configured printer profiles (API service method).
 func (a *App) PrinterProfiles() []print.Profile {
-	return print.DefaultProfiles()
+	return a.GetPrinterProfiles()
 }
 
 // GetAPIInfo returns the local integration API endpoint and bearer token.
@@ -858,6 +1020,9 @@ func (a *App) ValidateTemplate(t *label.Template, data map[string]any, index int
 	if t == nil {
 		t = a.CurrentTemplate()
 	}
+	if resolved, err := a.resolveCodeData(t, data, index, false); err == nil {
+		data = resolved
+	}
 	issues := sldvalidate.Template(t, data, index)
 	if issues == nil {
 		return []sldvalidate.Issue{}
@@ -912,9 +1077,14 @@ func (a *App) SaveTemplateAs(t *label.Template) (*SaveTemplateAsResult, error) {
 	if name == "" {
 		name = "label"
 	}
+	folder := a.templateFolderPath()
+	if folder != "" {
+		_ = os.MkdirAll(folder, 0o755)
+	}
 	path, err := wailsruntime.SaveFileDialog(a.ctx, wailsruntime.SaveDialogOptions{
-		Title:           "Save label template as",
-		DefaultFilename: name + ".sld",
+		Title:            "Save label template as",
+		DefaultFilename:  name + ".sld",
+		DefaultDirectory: folder,
 		Filters: []wailsruntime.FileFilter{
 			{DisplayName: "Simple Label Designer (*.sld)", Pattern: "*.sld"},
 		},
@@ -979,6 +1149,15 @@ func (a *App) PrintBatch(t *label.Template, printerID string, address string, co
 	if address = strings.TrimSpace(address); address != "" {
 		profile.Address = normalizePrinterAddress(address)
 	}
+	resolvedRows := make([]map[string]any, len(rows))
+	for i, row := range rows {
+		resolved, err := a.resolveCodeData(t, row, i, true)
+		if err != nil {
+			return nil, err
+		}
+		resolvedRows[i] = resolved
+	}
+	rows = resolvedRows
 	a.printCancel.Store(false)
 	result, err := print.SendBatchWithCancel(t, profile, copies, rows, func() bool {
 		return a.printCancel.Load()
@@ -999,8 +1178,79 @@ func (a *App) PrintBatch(t *label.Template, printerID string, address string, co
 		for i := 0; i < printed; i++ {
 			a.recordPrint(t, rows[i], profile.ID, copies, "batch", i)
 		}
+		a.appendBatchLog(t, profile, copies, len(rows), result, err)
 	}
 	return result, err
+}
+
+type batchLogEntry struct {
+	Time      string   `json:"time"`
+	Template  string   `json:"template"`
+	Version   int      `json:"version"`
+	Printer   string   `json:"printer"`
+	Address   string   `json:"address"`
+	Protocol  string   `json:"protocol"`
+	Copies    int      `json:"copies"`
+	Rows      int      `json:"rows"`
+	Jobs      int      `json:"jobs"`
+	Bytes     int      `json:"bytes"`
+	Cancelled bool     `json:"cancelled,omitempty"`
+	Errors    []string `json:"errors,omitempty"`
+}
+
+func (a *App) appendBatchLog(t *label.Template, profile print.Profile, copies, rows int, result *print.BatchResult, runErr error) {
+	if a == nil || strings.TrimSpace(a.configDir) == "" || t == nil || result == nil {
+		return
+	}
+	entry := batchLogEntry{
+		Time: time.Now().UTC().Format(time.RFC3339), Template: t.Name, Version: t.Version,
+		Printer: profile.ID, Address: profile.Address, Protocol: profile.Protocol,
+		Copies: copies, Rows: rows, Jobs: result.Jobs, Bytes: result.Bytes,
+		Cancelled: result.Cancelled, Errors: result.Errors,
+	}
+	if runErr != nil {
+		entry.Errors = append(entry.Errors, runErr.Error())
+	}
+	path := filepath.Join(a.configDir, "print-batches.log")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_ = json.NewEncoder(f).Encode(entry)
+}
+
+// PrintBatchWithKey prints a batch with an optional idempotency key.
+func (a *App) PrintBatchWithKey(t *label.Template, printerID, address string, copies int, rows []map[string]any, key string) (*print.BatchResult, error) {
+	if strings.TrimSpace(key) == "" || a.store == nil {
+		return a.PrintBatch(t, printerID, address, copies, rows)
+	}
+	if t == nil {
+		a.mu.RLock()
+		t = a.template.Clone()
+		a.mu.RUnlock()
+	}
+	job, duplicate, err := a.store.BeginPrintJob(key, "api", t.Name, printerID)
+	if err != nil {
+		return nil, err
+	}
+	if duplicate {
+		return &print.BatchResult{Bytes: job.Bytes, JobID: job.ID, Duplicate: true}, nil
+	}
+	res, printErr := a.PrintBatch(t, printerID, address, copies, rows)
+	status := "sent"
+	errText := ""
+	if printErr != nil {
+		status = "failed"
+		errText = printErr.Error()
+	}
+	bytes := 0
+	if res != nil {
+		bytes = res.Bytes
+		res.JobID = job.ID
+	}
+	_ = a.store.FinishPrintJob(job.ID, status, bytes, errText)
+	return res, printErr
 }
 
 // RenderPagePreview renders the full media page with layout guides.
@@ -1015,6 +1265,9 @@ func (a *App) RenderPagePreviewAt(t *label.Template, data map[string]any, index 
 		a.mu.RLock()
 		t = a.template.Clone()
 		a.mu.RUnlock()
+	}
+	if resolved, err := a.resolveCodeData(t, data, index, false); err == nil {
+		data = resolved
 	}
 	res, err := render.RenderPagePNG(t, render.PageOptions{
 		DPI:        t.DPI,
@@ -1074,6 +1327,9 @@ func (a *App) CheckPrintAt(t *label.Template, data map[string]any, index int) (*
 	if t == nil {
 		t = a.CurrentTemplate()
 	}
+	if codeData, err := a.resolveCodeData(t, data, index, false); err == nil {
+		data = codeData
+	}
 	resolved := label.ResolveDataAt(t, data, label.ResolveOptions{Index: index})
 	fingerprint, err := printFingerprint(resolved)
 	if err != nil {
@@ -1103,6 +1359,9 @@ func (a *App) CheckPrintBatch(t *label.Template, rows []map[string]any) (*BatchP
 	out := &BatchPrintCheck{Total: len(rows)}
 	seen := map[string]int{}
 	for i, row := range rows {
+		if codeData, err := a.resolveCodeData(t, row, i, false); err == nil {
+			row = codeData
+		}
 		resolved := label.ResolveDataAt(t, row, label.ResolveOptions{Index: i})
 		fingerprint, err := printFingerprint(resolved)
 		if err != nil {
@@ -1150,6 +1409,42 @@ func (a *App) ClearPrintHistory() error {
 	return a.store.ClearPrintHistory()
 }
 
+// resolveCodeData injects the generated {{code}} value for one record.
+// commit=false peeks at the next sequence for preview/export; commit=true
+// consumes it for an actual print.
+func (a *App) resolveCodeData(t *label.Template, data map[string]any, index int, commit bool) (map[string]any, error) {
+	if t == nil || t.Code == nil || strings.TrimSpace(t.Code.Pattern) == "" {
+		return data, nil
+	}
+	now := time.Now()
+	key := label.CodeSequenceKey(*t.Code, t.ID, data, now)
+	start, step := t.Code.Start, t.Code.Step
+	if start == 0 {
+		start = 1
+	}
+	if step == 0 {
+		step = 1
+	}
+	seq := start + index*step
+	if a.store != nil {
+		var err error
+		if commit {
+			seq, err = a.store.NextSequence(key, start, step)
+		} else {
+			seq, err = a.store.PeekSequence(key, start, step, index)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	out := map[string]any{}
+	for k, v := range data {
+		out[k] = v
+	}
+	out["code"] = label.ResolveCode(*t.Code, data, seq, now)
+	return out, nil
+}
+
 func (a *App) recordPrint(t *label.Template, data map[string]any, printerID string, copies int, source string, index int) {
 	if a.store == nil || t == nil {
 		return
@@ -1169,7 +1464,7 @@ func (a *App) recordPrint(t *label.Template, data map[string]any, printerID stri
 	})
 }
 
-// GetPrinterProfiles returns the built-in printer targets with saved overrides.
+// GetPrinterProfiles returns built-in targets and user-created profiles.
 func (a *App) GetPrinterProfiles() []print.Profile {
 	profiles := print.DefaultProfiles()
 	if a.store == nil {
@@ -1180,11 +1475,65 @@ func (a *App) GetPrinterProfiles() []print.Profile {
 		return profiles
 	}
 	for i := range profiles {
+		profiles[i].BuiltIn = true
 		if o, ok := overrides[profiles[i].ID]; ok {
 			applyPrinterSettings(&profiles[i], o)
 		}
 	}
-	return profiles
+	custom := make([]print.Profile, 0)
+	for id, o := range overrides {
+		if _, ok := print.FindProfile(id); ok {
+			continue
+		}
+		custom = append(custom, profileFromSettings(o))
+	}
+	sort.Slice(custom, func(i, j int) bool {
+		return strings.ToLower(custom[i].Name) < strings.ToLower(custom[j].Name)
+	})
+	return append(profiles, custom...)
+}
+
+func profileFromSettings(o store.PrinterSettings) print.Profile {
+	p := print.Profile{
+		ID: o.ProfileID, Name: o.Name, Protocol: o.Protocol, Mode: o.Mode,
+		Address: o.Address, DPI: o.DPI, WidthMM: o.WidthMM, HeightMM: o.HeightMM,
+		Darkness: o.Darkness, Speed: o.Speed, OffsetXMM: o.OffsetXMM,
+		OffsetYMM: o.OffsetYMM, GapMM: o.GapMM, MediaType: o.MediaType,
+	}
+	if p.Protocol == "" {
+		p.Protocol = "zpl"
+	}
+	if p.Mode == "" {
+		p.Mode = "native"
+	}
+	if p.DPI == 0 {
+		p.DPI = 203
+	}
+	if p.WidthMM == 0 {
+		p.WidthMM = 100
+	}
+	if p.HeightMM == 0 {
+		p.HeightMM = 150
+	}
+	if p.Darkness == 0 {
+		p.Darkness = 15
+	}
+	if p.Speed == 0 {
+		p.Speed = 4
+	}
+	if p.Address == "" {
+		p.Address = "127.0.0.1:9100"
+	}
+	if p.MediaType == "" {
+		p.MediaType = "gap"
+	}
+	if p.MediaType != "continuous" && p.GapMM == 0 {
+		p.GapMM = 2
+	}
+	if p.Name == "" {
+		p.Name = p.ID
+	}
+	return p
 }
 
 func applyPrinterSettings(p *print.Profile, o store.PrinterSettings) {
@@ -1212,6 +1561,9 @@ func applyPrinterSettings(p *print.Profile, o store.PrinterSettings) {
 	if o.Mode != "" {
 		p.Mode = o.Mode
 	}
+	if o.Protocol != "" {
+		p.Protocol = o.Protocol
+	}
 	p.OffsetXMM = o.OffsetXMM
 	p.OffsetYMM = o.OffsetYMM
 	if o.MediaType != "" {
@@ -1224,45 +1576,77 @@ func applyPrinterSettings(p *print.Profile, o store.PrinterSettings) {
 	}
 }
 
-// profileFor resolves a built-in profile and applies saved overrides.
+// profileFor resolves a built-in or user-created printer.
 func (a *App) profileFor(id string) (print.Profile, bool) {
-	p, ok := print.FindProfile(id)
-	if !ok {
-		return print.Profile{}, false
-	}
-	if a.store == nil {
+	if p, ok := print.FindProfile(id); ok {
+		p.BuiltIn = true
+		if a.store != nil {
+			overrides, err := a.store.ListPrinterSettings()
+			if err == nil {
+				if o, ok := overrides[id]; ok {
+					applyPrinterSettings(&p, o)
+				}
+			}
+		}
 		return p, true
 	}
-	overrides, err := a.store.ListPrinterSettings()
-	if err != nil {
-		return p, true
+	if a.store != nil {
+		overrides, err := a.store.ListPrinterSettings()
+		if err == nil {
+			if o, ok := overrides[id]; ok {
+				p := profileFromSettings(o)
+				p.BuiltIn = false
+				return p, true
+			}
+		}
 	}
-	if o, ok := overrides[id]; ok {
-		applyPrinterSettings(&p, o)
-	}
-	return p, true
+	return print.Profile{}, false
 }
 
-// SavePrinterProfile persists overrides for one printer and returns the merged profile.
+// SavePrinterProfile creates or updates a printer profile.
 func (a *App) SavePrinterProfile(p print.Profile) (print.Profile, error) {
-	def, ok := print.FindProfile(p.ID)
-	if !ok {
-		return print.Profile{}, fmt.Errorf("unknown printer %q", p.ID)
+	id := strings.TrimSpace(p.ID)
+	def, builtIn := print.FindProfile(id)
+	base := def
+	if !builtIn {
+		base = print.Profile{
+			ID: id, Name: p.Name, Protocol: "zpl", Mode: "native",
+			Address: "127.0.0.1:9100", DPI: 203, WidthMM: 100, HeightMM: 150,
+			Darkness: 15, Speed: 4, GapMM: 2, MediaType: "gap",
+		}
+		if a.store != nil {
+			overrides, err := a.store.ListPrinterSettings()
+			if err == nil {
+				if o, ok := overrides[id]; ok {
+					base = profileFromSettings(o)
+				}
+			}
+		}
+	}
+	if id == "" {
+		id = fmt.Sprintf("prn_%d", time.Now().UnixNano())
+	}
+	p.ID = id
+	if p.Protocol == "" {
+		p.Protocol = base.Protocol
+	}
+	if p.Protocol != "zpl" && p.Protocol != "tspl" {
+		return print.Profile{}, fmt.Errorf("protocol must be zpl or tspl")
 	}
 	if p.Mode == "" {
-		p.Mode = def.Mode
+		p.Mode = base.Mode
 	}
 	if p.Mode != "native" && p.Mode != "raster" {
 		return print.Profile{}, fmt.Errorf("mode must be native or raster")
 	}
-	if p.DPI <= 0 {
-		p.DPI = def.DPI
+	if p.DPI == 0 {
+		p.DPI = base.DPI
 	}
-	if p.Darkness <= 0 {
-		p.Darkness = def.Darkness
+	if p.Darkness == 0 {
+		p.Darkness = base.Darkness
 	}
-	if p.Speed <= 0 {
-		p.Speed = def.Speed
+	if p.Speed == 0 {
+		p.Speed = base.Speed
 	}
 	if p.DPI != 203 && p.DPI != 300 && p.DPI != 600 {
 		return print.Profile{}, fmt.Errorf("dpi must be 203, 300 or 600")
@@ -1281,7 +1665,7 @@ func (a *App) SavePrinterProfile(p print.Profile) (print.Profile, error) {
 	}
 	switch p.MediaType {
 	case "":
-		p.MediaType = def.MediaType
+		p.MediaType = base.MediaType
 	case "gap", "blackmark", "continuous":
 	default:
 		return print.Profile{}, fmt.Errorf("media type must be gap, blackmark or continuous")
@@ -1289,26 +1673,33 @@ func (a *App) SavePrinterProfile(p print.Profile) (print.Profile, error) {
 	if p.MediaType == "" {
 		p.MediaType = "gap"
 	}
-	if p.GapMM == 0 && p.MediaType != "continuous" {
+	if p.MediaType == "continuous" {
+		p.GapMM = 0
+	} else if p.GapMM == 0 {
 		p.GapMM = 2
 	}
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" {
-		p.Name = def.Name
+		if builtIn {
+			p.Name = base.Name
+		} else {
+			p.Name = "Printer"
+		}
 	}
 	if p.WidthMM <= 0 {
-		p.WidthMM = def.WidthMM
+		p.WidthMM = base.WidthMM
 	}
 	if p.HeightMM <= 0 {
-		p.HeightMM = def.HeightMM
+		p.HeightMM = base.HeightMM
 	}
 	if p.WidthMM < 10 || p.HeightMM < 10 {
 		return print.Profile{}, fmt.Errorf("paper size must be at least 10 mm")
 	}
 	p.Address = normalizePrinterAddress(p.Address)
 	if p.Address == "" {
-		p.Address = def.Address
+		p.Address = base.Address
 	}
+	p.BuiltIn = builtIn
 	if a.store != nil {
 		if err := a.store.SavePrinterSettings(store.PrinterSettings{
 			ProfileID: p.ID,
@@ -1318,6 +1709,7 @@ func (a *App) SavePrinterProfile(p print.Profile) (print.Profile, error) {
 			Darkness:  p.Darkness,
 			Speed:     p.Speed,
 			Mode:      p.Mode,
+			Protocol:  p.Protocol,
 			WidthMM:   p.WidthMM,
 			HeightMM:  p.HeightMM,
 			OffsetXMM: p.OffsetXMM,
@@ -1332,18 +1724,36 @@ func (a *App) SavePrinterProfile(p print.Profile) (print.Profile, error) {
 	return merged, nil
 }
 
-// ResetPrinterProfile removes saved overrides and returns the default profile.
+// ResetPrinterProfile removes saved overrides for a built-in printer.
 func (a *App) ResetPrinterProfile(id string) (print.Profile, error) {
 	def, ok := print.FindProfile(id)
 	if !ok {
-		return print.Profile{}, fmt.Errorf("unknown printer %q", id)
+		return print.Profile{}, fmt.Errorf("unknown built-in printer %q", id)
 	}
 	if a.store != nil {
 		if err := a.store.DeletePrinterSettings(id); err != nil {
 			return print.Profile{}, err
 		}
 	}
+	def.BuiltIn = true
 	return def, nil
+}
+
+// DeletePrinterProfile removes a user-created printer.
+func (a *App) DeletePrinterProfile(id string) error {
+	if _, ok := print.FindProfile(id); ok {
+		return fmt.Errorf("built-in printer cannot be deleted; reset it instead")
+	}
+	if a.store == nil {
+		return fmt.Errorf("workspace store is unavailable")
+	}
+	if err := a.store.DeletePrinterSettings(id); err != nil {
+		return err
+	}
+	if a.GetDefaultPrinter() == id {
+		_ = a.store.SetSetting("default_printer", "")
+	}
+	return nil
 }
 
 // normalizePrinterAddress adds the default raw-print port when missing.
@@ -1389,7 +1799,7 @@ func (a *App) GetDefaultPrinter() string {
 
 // SetDefaultPrinter stores the default printer id.
 func (a *App) SetDefaultPrinter(id string) error {
-	if _, ok := print.FindProfile(id); !ok {
+	if _, ok := a.profileFor(id); !ok {
 		return fmt.Errorf("unknown printer %q", id)
 	}
 	if a.store == nil {
@@ -1564,6 +1974,11 @@ func (a *App) PrintTemplateAt(t *label.Template, printerID string, address strin
 		t = a.template.Clone()
 		a.mu.RUnlock()
 	}
+	if resolved, err := a.resolveCodeData(t, data, index, true); err != nil {
+		return nil, err
+	} else {
+		data = resolved
+	}
 	t = label.ResolveDataAt(t, data, label.ResolveOptions{Index: index})
 	profile, ok := a.profileFor(printerID)
 	if !ok {
@@ -1589,6 +2004,41 @@ func (a *App) PrintTemplateAt(t *label.Template, printerID string, address strin
 	}, nil
 }
 
+// PrintTemplateWithKey prints one record with an optional idempotency key.
+func (a *App) PrintTemplateWithKey(t *label.Template, printerID, address string, copies int, data map[string]any, key string) (*print.Result, error) {
+	if strings.TrimSpace(key) == "" || a.store == nil {
+		return a.PrintTemplateAt(t, printerID, address, copies, data, 0)
+	}
+	if t == nil {
+		a.mu.RLock()
+		t = a.template.Clone()
+		a.mu.RUnlock()
+	}
+	job, duplicate, err := a.store.BeginPrintJob(key, "api", t.Name, printerID)
+	if err != nil {
+		return nil, err
+	}
+	if duplicate {
+		return &print.Result{
+			PrinterID: job.PrinterID, Bytes: job.Bytes, JobID: job.ID, Duplicate: true,
+		}, nil
+	}
+	res, printErr := a.PrintTemplateAt(t, printerID, address, copies, data, 0)
+	status := "sent"
+	errText := ""
+	if printErr != nil {
+		status = "failed"
+		errText = printErr.Error()
+	}
+	bytes := 0
+	if res != nil {
+		bytes = res.Bytes
+		res.JobID = job.ID
+	}
+	_ = a.store.FinishPrintJob(job.ID, status, bytes, errText)
+	return res, printErr
+}
+
 // RenderPreview renders a template to a data URL for the designer canvas.
 func (a *App) RenderPreview(t *label.Template, data map[string]any) (*Preview, error) {
 	return a.RenderPreviewAt(t, data, 0)
@@ -1600,6 +2050,9 @@ func (a *App) RenderPreviewAt(t *label.Template, data map[string]any, index int)
 		a.mu.RLock()
 		t = a.template.Clone()
 		a.mu.RUnlock()
+	}
+	if codeData, err := a.resolveCodeData(t, data, index, false); err == nil {
+		data = codeData
 	}
 	t = label.ResolveDataAt(t, data, label.ResolveOptions{Index: index})
 	// The canvas is displayed scaled; capping preview DPI keeps editing snappy

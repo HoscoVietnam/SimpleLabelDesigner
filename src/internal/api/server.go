@@ -24,6 +24,11 @@ type Service interface {
 }
 
 // Server is a small localhost HTTP API for integration/testing.
+type idempotentService interface {
+	PrintTemplateWithKey(t *label.Template, printerID, address string, copies int, data map[string]any, key string) (*print.Result, error)
+	PrintBatchWithKey(t *label.Template, printerID, address string, copies int, rows []map[string]any, key string) (*print.BatchResult, error)
+}
+
 type Server struct {
 	svc   Service
 	token string
@@ -100,12 +105,13 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 type printRequest struct {
-	Template string           `json:"template"`
-	Printer  string           `json:"printer"`
-	Address  string           `json:"address"`
-	Copies   int              `json:"copies"`
-	Data     map[string]any   `json:"data"`
-	Rows     []map[string]any `json:"rows"`
+	Template       string           `json:"template"`
+	Printer        string           `json:"printer"`
+	Address        string           `json:"address"`
+	Copies         int              `json:"copies"`
+	Data           map[string]any   `json:"data"`
+	Rows           []map[string]any `json:"rows"`
+	IdempotencyKey string           `json:"idempotencyKey"`
 }
 
 func (s *Server) print(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +137,14 @@ func (s *Server) print(w http.ResponseWriter, r *http.Request) {
 	if req.Printer == "" {
 		req.Printer = "zebra-zpl-203"
 	}
-	if _, ok := print.FindProfile(req.Printer); !ok {
+	found := false
+	for _, profile := range s.svc.PrinterProfiles() {
+		if profile.ID == req.Printer {
+			found = true
+			break
+		}
+	}
+	if !found {
 		writeError(w, http.StatusBadRequest, "PRINTER_NOT_FOUND", "unknown printer "+req.Printer)
 		return
 	}
@@ -142,17 +155,31 @@ func (s *Server) print(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	key := strings.TrimSpace(req.IdempotencyKey)
 	if len(req.Rows) > 0 {
-		res, err := s.svc.PrintBatch(tpl, req.Printer, req.Address, req.Copies, req.Rows)
+		var res *print.BatchResult
+		if svc, ok := s.svc.(idempotentService); ok && key != "" {
+			res, err = svc.PrintBatchWithKey(tpl, req.Printer, req.Address, req.Copies, req.Rows, key)
+		} else {
+			res, err = s.svc.PrintBatch(tpl, req.Printer, req.Address, req.Copies, req.Rows)
+		}
 		if err != nil {
 			writeError(w, http.StatusBadGateway, "PRINT_FAILED", err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "jobs": res.Jobs, "bytes": res.Bytes, "errors": res.Errors})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok": true, "jobs": res.Jobs, "bytes": res.Bytes, "errors": res.Errors,
+			"job_id": res.JobID, "duplicate": res.Duplicate,
+		})
 		return
 	}
 
-	res, err := s.svc.PrintTemplate(tpl, req.Printer, req.Address, req.Copies, req.Data)
+	var res *print.Result
+	if svc, ok := s.svc.(idempotentService); ok && key != "" {
+		res, err = svc.PrintTemplateWithKey(tpl, req.Printer, req.Address, req.Copies, req.Data, key)
+	} else {
+		res, err = s.svc.PrintTemplate(tpl, req.Printer, req.Address, req.Copies, req.Data)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "PRINT_FAILED", err.Error())
 		return
@@ -160,6 +187,7 @@ func (s *Server) print(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "jobs": 1, "bytes": res.Bytes,
 		"protocol": res.Protocol, "address": res.Address, "copies": res.Copies,
+		"job_id": res.JobID, "duplicate": res.Duplicate,
 	})
 }
 

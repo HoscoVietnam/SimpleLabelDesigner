@@ -131,14 +131,22 @@ func drawRichText(dc *gg.Context, el label.Element, x, y, w, h, pxPerMM float64)
 		spacing = 1
 	}
 	lineHeight := maxSize * 1.25 * spacing
-	totalH := float64(len(lines)) * lineHeight
-	ty := y
+	firstTop, _ := richLineInkBounds(lines[0])
+	_, lastBottom := richLineInkBounds(lines[len(lines)-1])
+	if firstTop == 0 && lastBottom == 0 {
+		firstTop, lastBottom = -maxSize, 0
+	}
+	inkHeight := float64(len(lines)-1)*lineHeight + (lastBottom - firstTop)
+	var firstBaseline float64
 	switch el.Style.VerticalAlign {
 	case "middle":
-		ty = y + (h-totalH)/2
+		firstBaseline = y + (h-inkHeight)/2 - firstTop
 	case "bottom":
-		ty = y + h - totalH
+		firstBaseline = y + h - (float64(len(lines)-1)*lineHeight + lastBottom)
+	default:
+		firstBaseline = y - firstTop
 	}
+	ty := firstBaseline - maxSize
 
 	for i, line := range lines {
 		cx := x
@@ -180,6 +188,37 @@ func drawRichText(dc *gg.Context, el label.Element, x, y, w, h, pxPerMM float64)
 		ty += lineHeight
 	}
 	return nil
+}
+
+func richLineInkBounds(line []richWord) (top, bottom float64) {
+	found := false
+	for _, word := range line {
+		if word.face == nil {
+			continue
+		}
+		shift := 0.0
+		if word.sup {
+			shift = -word.sizePx * 0.38
+		} else if word.sub {
+			shift = word.sizePx * 0.22
+		}
+		for _, r := range word.text {
+			b, _, ok := word.face.GlyphBounds(r)
+			if !ok {
+				continue
+			}
+			t := float64(b.Min.Y)/64 + shift
+			v := float64(b.Max.Y)/64 + shift
+			if !found || t < top {
+				top = t
+			}
+			if !found || v > bottom {
+				bottom = v
+			}
+			found = true
+		}
+	}
+	return top, bottom
 }
 
 func splitTokens(text string) []string {

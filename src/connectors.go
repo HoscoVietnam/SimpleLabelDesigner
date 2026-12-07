@@ -149,7 +149,7 @@ func (a *App) runConnector(c store.Connector) (string, error) {
 		}
 	}
 	if a.store != nil {
-		_ = a.store.UpdateConnectorState(c.ID, started.Format(time.RFC3339), recorded, c.Seen)
+		_ = a.store.UpdateConnectorState(c.ID, started.Format(time.RFC3339), recorded, c.Seen, c.Watermark)
 	}
 	return status, err
 }
@@ -220,7 +220,11 @@ func (a *App) runSQLConnector(c *store.Connector) (string, error) {
 	if c.SourceID == "" {
 		return "", fmt.Errorf("saved SQL connection is required")
 	}
-	table, err := a.QuerySavedSQLServer(c.SourceID, c.Query)
+	query := c.Query
+	if c.WatermarkColumn != "" && strings.Contains(query, "{{watermark}}") {
+		query = replaceWatermark(query, c.Watermark)
+	}
+	table, err := a.QuerySavedSQLServer(c.SourceID, query)
 	if err != nil {
 		return "", err
 	}
@@ -245,11 +249,61 @@ func (a *App) runSQLConnector(c *store.Connector) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := a.PrintBatch(tpl, c.PrinterID, c.Address, 1, newRows); err != nil {
+	if a.store != nil {
+		for i, row := range newRows {
+			hash, _ := rowHash(row)
+			key := "automation:" + c.ID + ":" + hash
+			job, duplicate, err := a.store.BeginPrintJob(key, "automation", tpl.Name, c.PrinterID)
+			if err != nil {
+				return "", err
+			}
+			if duplicate {
+				seen[hash] = true
+				continue
+			}
+			res, printErr := a.PrintTemplateAt(tpl, c.PrinterID, c.Address, 1, row, i)
+			status := "sent"
+			errText := ""
+			bytes := 0
+			if printErr != nil {
+				status = "failed"
+				errText = printErr.Error()
+			} else if res != nil {
+				bytes = res.Bytes
+			}
+			_ = a.store.FinishPrintJob(job.ID, status, bytes, errText)
+			if printErr != nil {
+				return "", printErr
+			}
+			seen[hash] = true
+		}
+	} else if _, err := a.PrintBatch(tpl, c.PrinterID, c.Address, 1, newRows); err != nil {
 		return "", err
 	}
 	c.Seen = writeSeen(seen)
+	if c.WatermarkColumn != "" {
+		max := c.Watermark
+		for _, row := range newRows {
+			if value, ok := label.LookupField(row, c.WatermarkColumn); ok && value > max {
+				max = value
+			}
+		}
+		c.Watermark = max
+	}
 	return fmt.Sprintf("rows=%d", len(newRows)), nil
+}
+
+func sqlString(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
+// replaceWatermark substitutes {{watermark}} with a quoted SQL literal. It
+// accepts both the bare placeholder and the common quoted form
+// ('{{watermark}}'), so existing queries do not end up with doubled quotes.
+func replaceWatermark(query, value string) string {
+	quoted := sqlString(value)
+	query = strings.ReplaceAll(query, "'{{watermark}}'", quoted)
+	return strings.ReplaceAll(query, "{{watermark}}", quoted)
 }
 
 func fileFingerprint(path string) (string, error) {

@@ -1,6 +1,6 @@
 # Validation summary
 
-This is a public summary of SLD 1.0 validation. Hostnames, internal addresses
+This is a public summary of SLD 1.1.0 validation. Hostnames, internal addresses
 and credentials are intentionally omitted. Detailed engineering logs remain in
 the private repository.
 
@@ -8,14 +8,13 @@ the private repository.
 
 Validated areas:
 
-- Linux distribution compatibility
+- Linux distribution compatibility and AppImage startup
 - Windows 10 22H2 x64 and Windows 11 x64
-- 1000-label batch printing
-- Throttled 6 ips and 4 ips printer simulation
-- Windows → Linux SQL/TLS and TCP print path
-- CSV, TSV, JSON, XLSX and SQLite data flows
-- Authored template rendering
-- Windows NSIS installer installation/uninstallation
+- Windows single installer: current-user and all-users scopes
+- Template library, export ranges, barcodes and table rendering
+- CLI, HTTP API, SQL connector, idempotency and service restart
+- 1000-label batch printing and throttled printer simulation
+- CSV, TSV, JSON, XLSX, SQLite and SQL Server data flows
 
 ## Linux distribution matrix
 
@@ -27,10 +26,57 @@ Validated areas:
 | openSUSE Leap 16.1 | AppImage | PASS |
 | Debian GNU/Linux 13 | AppImage | PASS |
 
-The AppImage bundles GTK3, WebKitGTK and helper processes. It was launched
-without installing WebKit development packages on the host.
+The 1.1.0 AppImage (`SLD-1.1.0-linux-x64.AppImage`) was built on AlmaLinux 9.9
+and verified on Fedora. It bundles GTK3, WebKitGTK and helper processes; the
+host does not need WebKit development packages.
 
-## 1000-label stress
+## 1.1.0 functional validation
+
+| Area | Result |
+|---|---|
+| Template library: thumbnails, search, stable IDs, configurable/shared folder | PASS |
+| Export current record / range / all records | PASS |
+| ZIP naming by range and format | PASS |
+| UPC-E, GS1-128, GS1 DataBar, GS1 DataBar Limited | PASS |
+| Code 39 exact data (no optional checksum) | PASS |
+| Table vertical alignment and rich-text ink bounds | PASS |
+| Canvas Select/Hand tools and middle-button pan | PASS |
+| CLI print, export, validate, printers, templates | PASS |
+| HTTP API single/batch print and idempotency | PASS |
+| SQL connector and service restart without duplicate rows | PASS |
+| Service resource stability under API load | PASS |
+| Windows current-user install/uninstall | PASS |
+| Windows all-users install/uninstall | PASS |
+| Windows current-user attempt over a machine install | Blocked with exit 1603 |
+
+## Export validation
+
+- PDF: one page for a single A7 label, 74 × 105 mm, text outlined and no
+  embedded fonts.
+- SVG: valid vector output and correct viewBox.
+- PNG: 591 × 839 px at the tested A7/203 dpi settings.
+- 100 records → 100-page PDF (4,942,163 bytes).
+- 100 records → ZIP with 100 PNG files (5,370,116 bytes).
+- Range export keeps original record numbers in ZIP entry names, for example
+  records 5–10 produce `label-0005.*` through `label-0010.*`.
+
+## Windows installer
+
+One installer handles both scopes and starts without UAC (`asInvoker`).
+
+| Scenario | Result |
+|---|---|
+| `/S /CurrentUser` | Installs under `%LOCALAPPDATA%\Programs\Simple Label Designer`; no service; user startup shortcut; PATH HKCU |
+| `/S /AllUsers` | Installs under `%ProgramFiles%\Simple Label Designer`; service `SLDService` Running; common startup; PATH HKLM |
+| Uninstall current-user | Removes install directory, shortcut, PATH and HKCU uninstall entry; keeps `%APPDATA%\SLD` |
+| Uninstall all-users | Removes service, Program Files, common startup, PATH and HKLM uninstall entry; keeps `%APPDATA%\SLD` |
+| `/S /CurrentUser` with machine install present | Exit 1603; machine install unchanged |
+
+The installer asks for administrator approval only after **All users** is
+selected. The finish page recommends a restart so the tray and service startup
+entries take effect.
+
+## 1000-label stress (1.0.0 baseline)
 
 Template: IT asset A7 / CMDB data.
 
@@ -77,9 +123,9 @@ The 4 ips runs were ~1.6× slower than 6 ips, while the theoretical ratio is
 
 ## Cross-host path
 
-A Windows 11 VM ran SLD, connected to SQL Server 2022 on AlmaLinux 9.9 over
-TLS, rendered the IT asset template and printed 1000 labels to a TCP virtual
-printer on AlmaLinux.
+A Windows 11 VM ran SLD, connected to SQL Server 2022 on AlmaLinux over TLS,
+rendered the IT asset template and printed 1000 labels to a TCP virtual printer
+on AlmaLinux.
 
 | Metric | Result |
 |---|---:|
@@ -119,37 +165,22 @@ Not separately tested:
 
 - The Windows print dialog UI path
 - Physical printer calibration/media sensors
-
-## Windows installer
-
-- NSIS per-user and machine-scope installers built from Linux
-- Per-user installs to `%LOCALAPPDATA%\Programs\Simple Label Designer` without
-  administrator rights
-- Machine installs to `%ProgramFiles%\CORESYSTEM VN\Simple Label Designer` with
-  administrator/UAC
-- Both create Start Menu/Desktop shortcuts and the `.sld` association
-- Install and uninstall completed with exit code 0
-- Uninstall removes shortcuts, install directory, uninstall entry and
-  association
-- User data in `%APPDATA%\SLD` is preserved
-- Machine installer verified on Windows 10 22H2 x64 on 2026-12-05: install and
-  uninstall exit 0, all-users shortcuts, HKLM uninstall entry and association
-  created and removed, `%APPDATA%\SLD` preserved
-- Per-user installer carries a self-signed Authenticode test signature; machine
-  installer is unsigned. Neither is a public-trust signature.
+- Physical scanner testing for UPC-E, GS1-128 and DataBar Limited
 
 ## Security posture
 
 - SQL queries are read-only and executed in a transaction that is rolled back.
 - SQL TLS is opt-in per saved connection.
 - Saved SQL passwords are encrypted with a local vault.
-- Integration API is disabled by default and bound to localhost.
+- Integration API is disabled by default and bound to localhost unless the
+  operator changes the bind address.
 - API access uses a bearer token.
 - Windows file association is installer-managed.
 
 ## Known limitations
 
-- Physical printer calibration and media sensors need real-hardware testing.
+- Physical 600 dpi printer calibration, media sensors and physical barcode
+  scanner tests still need real hardware.
 - Windows 11 Smart App Control may block unsigned public builds.
 - Self-signed Windows signing is for testing/domain trust only.
 - SQL query results are capped at 1000 rows.

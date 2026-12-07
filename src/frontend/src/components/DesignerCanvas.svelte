@@ -16,6 +16,7 @@
     showSnap?: boolean
     fitNonce?: number
     zoom?: number
+    tool?: 'select' | 'hand' 
     onselect: (id: string | null, additive?: boolean) => void
     onselectrect?: (ids: string[], additive: boolean) => void
     onedittext?: (id: string) => void
@@ -35,6 +36,7 @@
     showSnap = true,
     fitNonce = 0,
     zoom = 1,
+    tool = 'select',
     onselect,
     onselectrect,
     onedittext,
@@ -60,6 +62,12 @@
   let marqueeStart: { x: number; y: number } | null = null
   let marqueeAdditive = false
   let lastStructureRevision = -1
+  let lastFitNonce = -1
+  let lastTool = ''
+  let pan = { x: 0, y: 0 }
+  let panning = false
+  let panStart = { x: 0, y: 0 }
+  let panOrigin = { x: 0, y: 0 }
 
   function labelWidth() {
     return template.size.widthMm * BASE_PX_PER_MM
@@ -88,8 +96,8 @@
 
     const scale = fitScale()
     const position = {
-      x: Math.round((w - labelWidth() * scale) / 2),
-      y: Math.round((h - labelHeight() * scale) / 2),
+      x: Math.round((w - labelWidth() * scale) / 2 + pan.x),
+      y: Math.round((h - labelHeight() * scale) / 2 + pan.y),
     }
     paperGroup.scale({ x: scale, y: scale })
     paperGroup.position(position)
@@ -150,8 +158,8 @@
     }
 
     const scale = fitScale()
-    const ox = Math.round((stage.width() - labelWidth() * scale) / 2)
-    const oy = Math.round((stage.height() - labelHeight() * scale) / 2)
+    const ox = Math.round((stage.width() - labelWidth() * scale) / 2 + pan.x)
+    const oy = Math.round((stage.height() - labelHeight() * scale) / 2 + pan.y)
     const size = 20
     const width = stage.width()
     const height = stage.height()
@@ -564,6 +572,30 @@
     }, 0)
   }
 
+  function pointerClient(evt: MouseEvent | TouchEvent): { x: number; y: number } | null {
+    if ('touches' in evt) {
+      const touch = evt.touches[0]
+      return touch ? { x: touch.clientX, y: touch.clientY } : null
+    }
+    return { x: evt.clientX, y: evt.clientY }
+  }
+
+  function beginPan(evt: Konva.KonvaEventObject<MouseEvent | TouchEvent>) {
+    const point = pointerClient(evt.evt)
+    if (!point) return
+    panning = true
+    panStart = point
+    panOrigin = { ...pan }
+    if (stage) stage.container().style.cursor = 'grabbing'
+    evt.evt.preventDefault()
+  }
+
+  function endPan() {
+    if (!panning) return
+    panning = false
+    if (stage) stage.container().style.cursor = tool === 'hand' ? 'grab' : ''
+  }
+
   function rebuildOverlay() {
     if (!overlayLayer || !overlayGroup) return
     overlayGroup.find('.element').forEach((node) => node.destroy())
@@ -588,7 +620,7 @@
         stroke: selected ? tokens.selection.stroke : undefined,
         strokeWidth: selected ? 1.5 : 0,
         strokeScaleEnabled: false,
-        draggable: !el.locked && !groupFlag(el, 'locked'),
+        draggable: tool !== 'hand' && !el.locked && !groupFlag(el, 'locked'),
         listening: true,
       })
 
@@ -603,6 +635,13 @@
       })
 
       node.on('mousedown touchstart', (evt) => {
+        const mouse = evt.evt as MouseEvent
+        if (mouse.button === 1 || tool === 'hand') {
+          evt.cancelBubble = true
+          node.stopDrag()
+          beginPan(evt)
+          return
+        }
         if (evt.evt.altKey) {
           beginMarquee(evt.evt.ctrlKey || evt.evt.metaKey)
           return
@@ -627,6 +666,7 @@
       })
       node.on('dragend', () => endDrag(node))
       node.on('dblclick dbltap', () => {
+        if (tool === 'hand') return
         if (el.type === 'text' || el.type === 'richtext') onedittext?.(el.id)
         else if (el.type === 'table') onedittable?.(el.id)
       })
@@ -673,8 +713,8 @@
   function rebuildHandles() {
     overlayGroup?.find('.handles').forEach((node) => node.destroy())
     handlesGroup = undefined
-    if (stage) stage.container().style.cursor = ''
-    if (!overlayGroup || !selectedId || selectedIds.length > 1) return
+    if (stage) stage.container().style.cursor = tool === 'hand' ? 'grab' : ''
+    if (tool === 'hand' || !overlayGroup || !selectedId || selectedIds.length > 1) return
     const el = elementById(selectedId)
     if (!el || el.locked || groupFlag(el, 'locked')) return
     const scale = handleScale()
@@ -730,6 +770,13 @@
         if (stage) stage.container().style.cursor = ''
       })
       handle.on('mousedown touchstart', (evt) => {
+        const mouse = evt.evt as MouseEvent
+        if (mouse.button === 1) {
+          evt.cancelBubble = true
+          handle.stopDrag()
+          beginPan(evt)
+          return
+        }
         evt.cancelBubble = true
         resizeState = {
           id: el.id,
@@ -766,6 +813,13 @@
       if (stage) stage.container().style.cursor = ''
     })
     rotate.on('mousedown touchstart', (evt) => {
+      const mouse = evt.evt as MouseEvent
+      if (mouse.button === 1) {
+        evt.cancelBubble = true
+        rotate.stopDrag()
+        beginPan(evt)
+        return
+      }
       evt.cancelBubble = true
       rotateState = { id: el.id, cx: el.x + el.w / 2, cy: el.y + el.h / 2 }
     })
@@ -1006,6 +1060,11 @@
     stage.add(overlayLayer)
 
     stage.on('mousedown touchstart', (evt) => {
+      const mouse = evt.evt as MouseEvent
+      if (mouse.button === 1 || tool === 'hand') {
+        beginPan(evt)
+        return
+      }
       const target = evt.target
       if (target !== stage && target !== paper) return
       // On some Linux/WebKitGTK setups a click can land a few pixels off the
@@ -1020,7 +1079,17 @@
       beginMarquee(evt.evt.ctrlKey || evt.evt.metaKey)
     })
 
-    stage.on('mousemove touchmove', () => {
+    stage.on('mousemove touchmove', (evt) => {
+      if (panning) {
+        const point = pointerClient(evt.evt)
+        if (!point) return
+        pan = {
+          x: panOrigin.x + point.x - panStart.x,
+          y: panOrigin.y + point.y - panStart.y,
+        }
+        layout()
+        return
+      }
       if (!marquee || !marqueeStart) return
       const pos = pointerInPaper()
       if (!pos) return
@@ -1033,7 +1102,13 @@
       overlayLayer?.batchDraw()
     })
 
-    stage.on('mouseup touchend', () => finishMarquee())
+    stage.on('mouseup touchend', () => {
+      if (panning) {
+        endPan()
+        return
+      }
+      finishMarquee()
+    })
 
     resizeObserver = new ResizeObserver(() => layout())
     resizeObserver.observe(host)
@@ -1042,10 +1117,19 @@
       if (url) loadPreview(url)
     }
     window.addEventListener('sld:preview', onPreviewReady)
+    const endPanWindow = () => {
+      if (panning) endPan()
+    }
+    window.addEventListener('mouseup', endPanWindow)
+    window.addEventListener('touchend', endPanWindow)
+    window.addEventListener('blur', endPanWindow)
     syncAll()
 
     return () => {
       window.removeEventListener('sld:preview', onPreviewReady)
+      window.removeEventListener('mouseup', endPanWindow)
+      window.removeEventListener('touchend', endPanWindow)
+      window.removeEventListener('blur', endPanWindow)
       resizeObserver?.disconnect()
       stage?.destroy()
     }
@@ -1062,20 +1146,31 @@
     showGrid
     fitNonce
     zoom
+    tool
     template.size.widthMm
     template.size.heightMm
+    if (fitNonce !== lastFitNonce) {
+      lastFitNonce = fitNonce
+      pan = { x: 0, y: 0 }
+    }
     if (!stage) return
     untrack(() => {
       layout()
       updatePaper()
       buildGrid()
       loadPreview()
-      if (revision !== lastStructureRevision) {
+      const structureChanged = revision !== lastStructureRevision
+      const toolChanged = tool !== lastTool
+      if (structureChanged) {
         lastStructureRevision = revision
+        rebuildOverlay()
+      } else if (toolChanged) {
         rebuildOverlay()
       } else {
         refreshSelection()
       }
+      lastTool = tool
+      if (stage) stage.container().style.cursor = tool === 'hand' ? 'grab' : ''
     })
   })
 

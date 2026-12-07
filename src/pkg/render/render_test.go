@@ -38,15 +38,49 @@ func TestRenderSample(t *testing.T) {
 
 func TestRenderDPI(t *testing.T) {
 	tpl := label.SampleTemplate()
-	res, err := RenderPNG(tpl, Options{DPI: 300})
+	for _, tc := range []struct {
+		dpi    int
+		width  int
+		height int
+	}{
+		{300, 1181, 1772},
+		{600, 2362, 3543},
+	} {
+		res, err := RenderPNG(tpl, Options{DPI: tc.dpi})
+		if err != nil {
+			t.Fatalf("%d dpi: RenderPNG: %v", tc.dpi, err)
+		}
+		if res.DPI != tc.dpi {
+			t.Fatalf("dpi = %d, want %d", res.DPI, tc.dpi)
+		}
+		if res.WidthPx != tc.width || res.HeightPx != tc.height {
+			t.Fatalf("%d dpi size = %dx%d, want %dx%d", tc.dpi, res.WidthPx, res.HeightPx, tc.width, tc.height)
+		}
+	}
+}
+
+func TestRender600DPIBarcodesDecode(t *testing.T) {
+	res, err := RenderPNG(label.SampleTemplate(), Options{DPI: 600})
 	if err != nil {
 		t.Fatalf("RenderPNG: %v", err)
 	}
-	if res.DPI != 300 {
-		t.Fatalf("dpi = %d, want 300", res.DPI)
+	img, err := png.Decode(bytes.NewReader(res.PNG))
+	if err != nil {
+		t.Fatalf("decode png: %v", err)
 	}
-	if res.WidthPx != 1181 || res.HeightPx != 1772 {
-		t.Fatalf("size = %dx%d, want 1181x1772", res.WidthPx, res.HeightPx)
+	bmp, err := gozxing.NewBinaryBitmapFromImage(img)
+	if err != nil {
+		t.Fatalf("bitmap: %v", err)
+	}
+	if got, err := oned.NewCode128Reader().Decode(bmp, nil); err != nil {
+		t.Fatalf("600 dpi code128 decode: %v", err)
+	} else if got.GetText() != "SLD-2026-000123" {
+		t.Fatalf("code128 = %q", got.GetText())
+	}
+	if got, err := qrcode.NewQRCodeReader().Decode(bmp, nil); err != nil {
+		t.Fatalf("600 dpi qr decode: %v", err)
+	} else if got.GetText() != "https://sld.local/o/000123" {
+		t.Fatalf("qr = %q", got.GetText())
 	}
 }
 
@@ -100,6 +134,10 @@ func TestBarcodeSymbologies(t *testing.T) {
 		{"ean13", "5901234123457"},
 		{"ean8", "96385074"},
 		{"upca", "036000291452"},
+		{"upce", "04252614"},
+		{"gs1-128", "(01)12345678901231(10)LOT-1"},
+		{"gs1databar", "(01)00012345678905"},
+		{"gs1databarlimited", "(01)00012345678905"},
 		{"itf", "123456"},
 		{"codabar", "A123456A"},
 		{"qr", "https://sld.local/o/000123"},
@@ -201,5 +239,20 @@ func TestQRErrorCorrectionLevels(t *testing.T) {
 		if bc.Bounds().Dx() <= 0 {
 			t.Fatalf("QR level %s has empty bounds", level)
 		}
+	}
+}
+
+func TestBarcodeTextAndGuardOptions(t *testing.T) {
+	tpl := label.SampleTemplate()
+	for i := range tpl.Elements {
+		el := &tpl.Elements[i]
+		if el.Type == label.ElementBarcode && el.Barcode != nil && el.Barcode.Symbology == "code128" {
+			el.Barcode.TextSizeMM = 2.4
+			el.Barcode.TextOffsetMM = 0.4
+			el.Barcode.GuardBarHeightMM = 1.2
+		}
+	}
+	if _, err := RenderPNG(tpl, Options{DPI: 203}); err != nil {
+		t.Fatalf("RenderPNG with barcode options: %v", err)
 	}
 }

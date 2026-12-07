@@ -21,6 +21,9 @@ type Store struct {
 
 // DefaultPath returns the per-user database path.
 func DefaultPath() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("SLD_DATA_DIR")); dir != "" {
+		return filepath.Join(dir, "sld.db"), nil
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
@@ -88,6 +91,8 @@ func Open(path string) (*Store, error) {
 			last_run         TEXT NOT NULL DEFAULT '',
 			last_status      TEXT NOT NULL DEFAULT '',
 			seen             TEXT NOT NULL DEFAULT '',
+			watermark_column TEXT NOT NULL DEFAULT '',
+			watermark        TEXT NOT NULL DEFAULT '',
 			updated_at       TEXT NOT NULL
 		);
 		CREATE TABLE IF NOT EXISTS printer_settings (
@@ -98,6 +103,7 @@ func Open(path string) (*Store, error) {
 			darkness    INTEGER NOT NULL DEFAULT 0,
 			speed       INTEGER NOT NULL DEFAULT 0,
 			mode        TEXT NOT NULL DEFAULT '',
+			protocol    TEXT NOT NULL DEFAULT '',
 			width_mm    REAL NOT NULL DEFAULT 0,
 			height_mm   REAL NOT NULL DEFAULT 0,
 			offset_x_mm REAL NOT NULL DEFAULT 0,
@@ -122,6 +128,24 @@ func Open(path string) (*Store, error) {
 			source        TEXT NOT NULL DEFAULT ''
 		);
 		CREATE INDEX IF NOT EXISTS idx_print_history_fingerprint ON print_history(fingerprint);
+		CREATE TABLE IF NOT EXISTS print_jobs (
+			id              TEXT PRIMARY KEY,
+			idempotency_key TEXT NOT NULL DEFAULT '',
+			source          TEXT NOT NULL DEFAULT '',
+			template_name   TEXT NOT NULL DEFAULT '',
+			printer_id      TEXT NOT NULL DEFAULT '',
+			status          TEXT NOT NULL DEFAULT 'queued',
+			bytes           INTEGER NOT NULL DEFAULT 0,
+			error           TEXT NOT NULL DEFAULT '',
+			created_at      TEXT NOT NULL,
+			completed_at    TEXT NOT NULL DEFAULT ''
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_print_jobs_key ON print_jobs(idempotency_key) WHERE idempotency_key <> '';
+		CREATE TABLE IF NOT EXISTS code_sequences (
+			scope_key TEXT PRIMARY KEY,
+			value     INTEGER NOT NULL,
+			updated_at TEXT NOT NULL
+		);
 	`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
@@ -138,12 +162,15 @@ func Open(path string) (*Store, error) {
 	}
 	for _, stmt := range []string{
 		`ALTER TABLE printer_settings ADD COLUMN name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE printer_settings ADD COLUMN protocol TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE printer_settings ADD COLUMN width_mm REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE printer_settings ADD COLUMN height_mm REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE printer_settings ADD COLUMN offset_x_mm REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE printer_settings ADD COLUMN offset_y_mm REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE printer_settings ADD COLUMN gap_mm REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE printer_settings ADD COLUMN media_type TEXT NOT NULL DEFAULT 'gap'`,
+		`ALTER TABLE connectors ADD COLUMN watermark_column TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE connectors ADD COLUMN watermark TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(stmt); err != nil &&
 			!strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
@@ -160,6 +187,35 @@ func (s *Store) Close() error {
 		return nil
 	}
 	return s.db.Close()
+}
+
+// TemplateInfo is lightweight template metadata for library/CLI listing.
+type TemplateInfo struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Version   int    `json:"version"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+// ListTemplates returns template metadata ordered by name.
+func (s *Store) ListTemplates() ([]TemplateInfo, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("store is closed")
+	}
+	rows, err := s.db.Query(`SELECT id, name, version, updated_at FROM templates ORDER BY name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TemplateInfo{}
+	for rows.Next() {
+		var t TemplateInfo
+		if err := rows.Scan(&t.ID, &t.Name, &t.Version, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 // LoadTemplate returns nil, nil when the template does not exist.
@@ -236,6 +292,160 @@ func (s *Store) DeleteTemplate(id string) error {
 		return errors.New("store is closed")
 	}
 	_, err := s.db.Exec(`DELETE FROM templates WHERE id = ?`, id)
+	return err
+}
+
+// NextSequence atomically increments a persistent code sequence.
+func (s *Store) NextSequence(key string, start, step int) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("store is closed")
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return 0, errors.New("sequence key is required")
+	}
+	if start == 0 {
+		start = 1
+	}
+	if step == 0 {
+		step = 1
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var current int
+	err = tx.QueryRow(`SELECT value FROM code_sequences WHERE scope_key = ?`, key).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		current = start
+		_, err = tx.Exec(`INSERT INTO code_sequences (scope_key, value, updated_at) VALUES (?, ?, ?)`,
+			key, current, time.Now().UTC().Format(time.RFC3339Nano))
+	} else if err == nil {
+		current += step
+		_, err = tx.Exec(`UPDATE code_sequences SET value = ?, updated_at = ? WHERE scope_key = ?`,
+			current, time.Now().UTC().Format(time.RFC3339Nano), key)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return current, nil
+}
+
+// PeekSequence returns the value NextSequence would return for the given
+// zero-based record offset, without consuming the sequence.
+func (s *Store) PeekSequence(key string, start, step, offset int) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, errors.New("store is closed")
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return 0, errors.New("sequence key is required")
+	}
+	if start == 0 {
+		start = 1
+	}
+	if step == 0 {
+		step = 1
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	var current int
+	err := s.db.QueryRow(`SELECT value FROM code_sequences WHERE scope_key = ?`, key).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return start + offset*step, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return current + (offset+1)*step, nil
+}
+
+// PrintJob is one idempotent print attempt. A non-empty IdempotencyKey is
+// unique; repeating the same key returns the existing job instead of printing
+// again.
+type PrintJob struct {
+	ID             string `json:"id"`
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
+	Source         string `json:"source,omitempty"`
+	TemplateName   string `json:"templateName,omitempty"`
+	PrinterID      string `json:"printerId,omitempty"`
+	Status         string `json:"status"`
+	Bytes          int    `json:"bytes,omitempty"`
+	Error          string `json:"error,omitempty"`
+	CreatedAt      string `json:"createdAt"`
+	CompletedAt    string `json:"completedAt,omitempty"`
+}
+
+// BeginPrintJob creates a job, or returns the existing job when the
+// idempotency key was already used. duplicate is true in the latter case.
+func (s *Store) BeginPrintJob(key, source, template, printer string) (*PrintJob, bool, error) {
+	if s == nil || s.db == nil {
+		return nil, false, errors.New("store is closed")
+	}
+	key = strings.TrimSpace(key)
+	if key != "" {
+		if job, err := s.printJobByKey(key); err != nil {
+			return nil, false, err
+		} else if job != nil {
+			if job.Status == "failed" {
+				_, _ = s.db.Exec(`UPDATE print_jobs SET status = 'queued', error = '', completed_at = '' WHERE id = ?`, job.ID)
+				job.Status = "queued"
+				job.Error = ""
+				return job, false, nil
+			}
+			return job, true, nil
+		}
+	}
+	job := &PrintJob{
+		ID: fmt.Sprintf("job_%d", time.Now().UnixNano()), IdempotencyKey: key,
+		Source: source, TemplateName: template, PrinterID: printer,
+		Status: "queued", CreatedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO print_jobs (id, idempotency_key, source, template_name, printer_id, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, job.ID, job.IdempotencyKey, job.Source, job.TemplateName, job.PrinterID, job.Status, job.CreatedAt)
+	if err != nil && key != "" {
+		// Another writer won the unique-key race; return its job.
+		if existing, getErr := s.printJobByKey(key); getErr == nil && existing != nil {
+			return existing, true, nil
+		}
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return job, false, nil
+}
+
+func (s *Store) printJobByKey(key string) (*PrintJob, error) {
+	var job PrintJob
+	err := s.db.QueryRow(`
+		SELECT id, idempotency_key, source, template_name, printer_id, status, bytes, error, created_at, completed_at
+		FROM print_jobs WHERE idempotency_key = ?
+	`, key).Scan(&job.ID, &job.IdempotencyKey, &job.Source, &job.TemplateName, &job.PrinterID,
+		&job.Status, &job.Bytes, &job.Error, &job.CreatedAt, &job.CompletedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+
+// FinishPrintJob records the final status of a print job.
+func (s *Store) FinishPrintJob(id, status string, bytes int, errText string) error {
+	if s == nil || s.db == nil {
+		return errors.New("store is closed")
+	}
+	_, err := s.db.Exec(`
+		UPDATE print_jobs SET status = ?, bytes = ?, error = ?, completed_at = ? WHERE id = ?
+	`, status, bytes, errText, time.Now().UTC().Format(time.RFC3339), id)
 	return err
 }
 
@@ -438,6 +648,8 @@ type Connector struct {
 	LastRun         string `json:"lastRun"`
 	LastStatus      string `json:"lastStatus"`
 	Seen            string `json:"-"`
+	WatermarkColumn string `json:"watermarkColumn"`
+	Watermark       string `json:"watermark"`
 }
 
 // ListConnectors returns saved connectors.
@@ -447,7 +659,7 @@ func (s *Store) ListConnectors() ([]Connector, error) {
 	}
 	rows, err := s.db.Query(`
 		SELECT id, name, kind, enabled, template_name, printer_id, address,
-		       interval_seconds, path, source_id, query, last_run, last_status, seen
+		       interval_seconds, path, source_id, query, last_run, last_status, seen, watermark_column, watermark
 		FROM connectors ORDER BY name
 	`)
 	if err != nil {
@@ -459,7 +671,8 @@ func (s *Store) ListConnectors() ([]Connector, error) {
 		var c Connector
 		var enabled int
 		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &enabled, &c.Template, &c.PrinterID, &c.Address,
-			&c.IntervalSeconds, &c.Path, &c.SourceID, &c.Query, &c.LastRun, &c.LastStatus, &c.Seen); err != nil {
+			&c.IntervalSeconds, &c.Path, &c.SourceID, &c.Query, &c.LastRun, &c.LastStatus, &c.Seen,
+			&c.WatermarkColumn, &c.Watermark); err != nil {
 			return nil, err
 		}
 		c.Enabled = enabled != 0
@@ -477,10 +690,11 @@ func (s *Store) GetConnector(id string) (*Connector, error) {
 	var enabled int
 	err := s.db.QueryRow(`
 		SELECT id, name, kind, enabled, template_name, printer_id, address,
-		       interval_seconds, path, source_id, query, last_run, last_status, seen
+		       interval_seconds, path, source_id, query, last_run, last_status, seen, watermark_column, watermark
 		FROM connectors WHERE id = ?
 	`, id).Scan(&c.ID, &c.Name, &c.Kind, &enabled, &c.Template, &c.PrinterID, &c.Address,
-		&c.IntervalSeconds, &c.Path, &c.SourceID, &c.Query, &c.LastRun, &c.LastStatus, &c.Seen)
+		&c.IntervalSeconds, &c.Path, &c.SourceID, &c.Query, &c.LastRun, &c.LastStatus, &c.Seen,
+		&c.WatermarkColumn, &c.Watermark)
 	if err != nil {
 		return nil, err
 	}
@@ -506,8 +720,8 @@ func (s *Store) SaveConnector(c Connector) error {
 	_, err := s.db.Exec(`
 		INSERT INTO connectors
 			(id, name, kind, enabled, template_name, printer_id, address, interval_seconds,
-			 path, source_id, query, last_run, last_status, seen, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 path, source_id, query, last_run, last_status, seen, watermark_column, watermark, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			kind = excluded.kind,
@@ -519,21 +733,24 @@ func (s *Store) SaveConnector(c Connector) error {
 			path = excluded.path,
 			source_id = excluded.source_id,
 			query = excluded.query,
+			watermark_column = excluded.watermark_column,
+			watermark = excluded.watermark,
 			updated_at = excluded.updated_at
 	`, c.ID, c.Name, c.Kind, enabled, c.Template, c.PrinterID, c.Address, c.IntervalSeconds,
-		c.Path, c.SourceID, c.Query, c.LastRun, c.LastStatus, c.Seen, time.Now().UTC().Format(time.RFC3339Nano))
+		c.Path, c.SourceID, c.Query, c.LastRun, c.LastStatus, c.Seen, c.WatermarkColumn, c.Watermark,
+		time.Now().UTC().Format(time.RFC3339Nano))
 	return err
 }
 
 // UpdateConnectorState records a run result and seen hashes.
-func (s *Store) UpdateConnectorState(id, lastRun, status, seen string) error {
+func (s *Store) UpdateConnectorState(id, lastRun, status, seen, watermark string) error {
 	if s == nil || s.db == nil {
 		return errors.New("store is closed")
 	}
 	_, err := s.db.Exec(`
-		UPDATE connectors SET last_run = ?, last_status = ?, seen = ?, updated_at = ?
+		UPDATE connectors SET last_run = ?, last_status = ?, seen = ?, watermark = ?, updated_at = ?
 		WHERE id = ?
-	`, lastRun, status, seen, time.Now().UTC().Format(time.RFC3339Nano), id)
+	`, lastRun, status, seen, watermark, time.Now().UTC().Format(time.RFC3339Nano), id)
 	return err
 }
 
@@ -555,6 +772,7 @@ type PrinterSettings struct {
 	Darkness  int     `json:"darkness"`
 	Speed     int     `json:"speed"`
 	Mode      string  `json:"mode"`
+	Protocol  string  `json:"protocol"`
 	WidthMM   float64 `json:"widthMm"`
 	HeightMM  float64 `json:"heightMm"`
 	OffsetXMM float64 `json:"offsetXMm"`
@@ -568,7 +786,7 @@ func (s *Store) ListPrinterSettings() (map[string]PrinterSettings, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("store is closed")
 	}
-	rows, err := s.db.Query(`SELECT profile_id, name, address, dpi, darkness, speed, mode, width_mm, height_mm, offset_x_mm, offset_y_mm, gap_mm, media_type FROM printer_settings`)
+	rows, err := s.db.Query(`SELECT profile_id, name, address, dpi, darkness, speed, mode, protocol, width_mm, height_mm, offset_x_mm, offset_y_mm, gap_mm, media_type FROM printer_settings`)
 	if err != nil {
 		return nil, err
 	}
@@ -576,7 +794,7 @@ func (s *Store) ListPrinterSettings() (map[string]PrinterSettings, error) {
 	out := map[string]PrinterSettings{}
 	for rows.Next() {
 		var p PrinterSettings
-		if err := rows.Scan(&p.ProfileID, &p.Name, &p.Address, &p.DPI, &p.Darkness, &p.Speed, &p.Mode, &p.WidthMM, &p.HeightMM, &p.OffsetXMM, &p.OffsetYMM, &p.GapMM, &p.MediaType); err != nil {
+		if err := rows.Scan(&p.ProfileID, &p.Name, &p.Address, &p.DPI, &p.Darkness, &p.Speed, &p.Mode, &p.Protocol, &p.WidthMM, &p.HeightMM, &p.OffsetXMM, &p.OffsetYMM, &p.GapMM, &p.MediaType); err != nil {
 			return nil, err
 		}
 		out[p.ProfileID] = p
@@ -593,8 +811,8 @@ func (s *Store) SavePrinterSettings(p PrinterSettings) error {
 		return errors.New("profile id is required")
 	}
 	_, err := s.db.Exec(`
-		INSERT INTO printer_settings (profile_id, name, address, dpi, darkness, speed, mode, width_mm, height_mm, offset_x_mm, offset_y_mm, gap_mm, media_type, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO printer_settings (profile_id, name, address, dpi, darkness, speed, mode, protocol, width_mm, height_mm, offset_x_mm, offset_y_mm, gap_mm, media_type, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(profile_id) DO UPDATE SET
 			name = excluded.name,
 			address = excluded.address,
@@ -602,6 +820,7 @@ func (s *Store) SavePrinterSettings(p PrinterSettings) error {
 			darkness = excluded.darkness,
 			speed = excluded.speed,
 			mode = excluded.mode,
+			protocol = excluded.protocol,
 			width_mm = excluded.width_mm,
 			height_mm = excluded.height_mm,
 			offset_x_mm = excluded.offset_x_mm,
@@ -609,7 +828,7 @@ func (s *Store) SavePrinterSettings(p PrinterSettings) error {
 			gap_mm = excluded.gap_mm,
 			media_type = excluded.media_type,
 			updated_at = excluded.updated_at
-	`, p.ProfileID, p.Name, p.Address, p.DPI, p.Darkness, p.Speed, p.Mode, p.WidthMM, p.HeightMM, p.OffsetXMM, p.OffsetYMM, p.GapMM, p.MediaType, time.Now().UTC().Format(time.RFC3339Nano))
+	`, p.ProfileID, p.Name, p.Address, p.DPI, p.Darkness, p.Speed, p.Mode, p.Protocol, p.WidthMM, p.HeightMM, p.OffsetXMM, p.OffsetYMM, p.GapMM, p.MediaType, time.Now().UTC().Format(time.RFC3339Nano))
 	return err
 }
 

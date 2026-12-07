@@ -66,6 +66,23 @@ func TestRenderZPLRasterMode(t *testing.T) {
 	}
 }
 
+func TestRenderZPL600DPI(t *testing.T) {
+	p := Profile{
+		ID: "test-600", Protocol: "zpl", Mode: "raster",
+		Address: "127.0.0.1:9100", DPI: 600, Darkness: 15, Speed: 4,
+	}
+	out, err := Render(label.SampleTemplate(), p, 1)
+	if err != nil {
+		t.Fatalf("Render 600 dpi: %v", err)
+	}
+	s := string(out)
+	for _, want := range []string{"^XA", "^PW2362", "^LL3543", "^GFA,", "^XZ"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("600 dpi ZPL missing %q", want)
+		}
+	}
+}
+
 func TestRenderTSPLNativeSimple(t *testing.T) {
 	tpl := &label.Template{
 		Size: label.Size{WidthMM: 50, HeightMM: 30},

@@ -16,13 +16,19 @@ build details, see the other documents linked from the README.
 
 ### Windows
 
-Download the Windows installer or ZIP from GitHub Releases.
+Download the Windows installer or ZIP from GitHub Releases. One installer asks
+whether to install for all users or only the current user. Setup starts without
+UAC; administrator approval is requested only for the all-users option.
 
-The per-user installer installs under:
+- **Only me (default):** `%LOCALAPPDATA%\Programs\Simple Label Designer`,
+  tray startup for the current user, and `bin` on the user PATH. No Windows
+  service and no UAC prompt.
+- **All users:** `%ProgramFiles%\Simple Label Designer`, Windows service
+  `SLDService`, tray startup for every user, shared templates in
+  `%PROGRAMDATA%\SLD`, and `bin` on the machine PATH.
 
-```text
-%LOCALAPPDATA%\Programs\Simple Label Designer
-```
+A restart is recommended on the finish page so the tray and service start
+automatically. Choose restart later if you still have work open.
 
 It creates Start Menu and Desktop shortcuts and registers the `.sld` file
 association. Uninstall through **Settings → Apps → Installed apps**.
@@ -32,14 +38,14 @@ Uninstalling keeps your templates and database in `%APPDATA%\SLD`.
 ### Linux
 
 ```bash
-chmod +x SLD-x86_64.AppImage
-./SLD-x86_64.AppImage
+chmod +x SLD-1.1.0-linux-x64.AppImage
+./SLD-1.1.0-linux-x64.AppImage
 ```
 
 If FUSE is not available:
 
 ```bash
-./SLD-x86_64.AppImage --appimage-extract-and-run
+./SLD-1.1.0-linux-x64.AppImage --appimage-extract-and-run
 ```
 
 The AppImage bundles GTK3 and WebKitGTK; the host does not need WebKit
@@ -53,7 +59,7 @@ reopening unexpectedly.
 To start from an example:
 
 1. Open **File → Open**.
-2. Choose a template under `src/examples/`.
+2. Choose a template under `examples/`.
 3. Open **Data → Import CSV / JSON / Excel**.
 4. Choose the matching dataset.
 5. Select a record and click **Use selected record**.
@@ -72,6 +78,17 @@ A template is a `.sld` JSON document containing:
 Use **File → Save** and **File → Save As** to store templates. Use
 **Document information** (`Ctrl+I`) for description, author, company, tags,
 revision and custom metadata.
+
+Every `.sld` template has an `id` in addition to its display name. The ID is
+shown in the template manager and can be used by CLI/API:
+
+```bash
+sld-cli print --template-id tpl_xxx ...
+```
+
+The template manager is opened from the grid button next to **Settings**. Set
+the template folder in **Settings → Template library**. The manager scans
+`.sld` files, caches thumbnails and opens a template with one click.
 
 ## 5. Data sources
 
@@ -118,13 +135,50 @@ The result is capped at 1000 rows per query.
 Use `{{column}}` in text, rich text, barcode data and table cells. The Data
 table drives one record at a time in the preview and batch printing.
 
+### Code generator
+
+Document settings include a code generator for lot/serial codes:
+
+- Pattern, for example `GTX-{{product}}-{{seq:6}}-{{check}}`
+- Scope: template, product, lot or global
+- Start, step, padding
+- Reset: never, daily, monthly, yearly
+
+Use `{{code}}` in text, barcode data or table cells. The sequence is stored in
+SQLite and consumed only by an actual print; previews and exports peek at the
+next value. A reprint should use the stored code or a new sequence key.
+
 ## 6. Printing
 
-Printer profiles include:
+Printer profiles are user-extensible. Built-in templates:
 
-- Zebra / ZPL 203 dpi
-- TSPL / XPrinter 203 dpi
-- ZPL raster mode
+- ZPL native
+- TSPL native
+- ZPL raster fallback
+
+Use **Printer settings → + New printer** to add a profile with its own name,
+address, protocol, DPI, media size, darkness, speed and calibration. The same
+template can then be printed to multiple printers with different label sizes.
+300 dpi and 600 dpi are selectable per profile and via the CLI `--dpi` flag.
+
+Scanner output may include mandatory symbol characters (EAN/UPC/ITF-14 check
+digits, Codabar start/stop, UPC-E expansion) or a leading `0` for UPC-A
+reported as EAN-13. These are scanner settings, not SLD encoding errors. Code
+39 is encoded without the optional checksum so its data is returned exactly.
+
+Supported 1D formats include Code 128, GS1-128, Code 39, Code 93, EAN-13,
+EAN-8, UPC-A, UPC-E, GS1 DataBar, GS1 DataBar Limited, ITF, ITF-14 and
+Codabar. GS1-128 accepts `(01)123...(10)LOT` element strings; a raw string may
+use `|` as an FNC1 separator. GS1 DataBar accepts a GTIN with an optional
+`(01)` prefix.
+
+Export supports PNG, JPEG, SVG (vector), PDF (vector, outlined text) and multi-record PDF/ZIP.
+The Export dialog chooses **Current record**, a **Record range** (for example
+1–10) or **All records**, plus a format; `.sld` templates use **Save As**, not
+Export. PNG/SVG/JPEG batches are saved as a ZIP whose default name includes the
+range and format (`label-all-svg.zip`, `label-1-10-svg.zip`). When data is
+loaded, the status bar has `<<` / `>>` buttons to jump to the first or last
+record.
 
 Address formats:
 
@@ -140,7 +194,7 @@ file:/tmp/job.zpl      file test sink
 A virtual printer for testing:
 
 ```bash
-cd src && go run ./cmd/sld-vprinter -listen 127.0.0.1:9100 -out ./jobs
+go run ./cmd/sld-vprinter -listen 127.0.0.1:9100 -out ./jobs
 ```
 
 The print dialog supports batch copies, history, duplicate warnings and
@@ -255,10 +309,10 @@ Fix validation errors before printing production labels.
 
 | Folder | Template | Dataset |
 |---|---|---|
-| `src/examples/it-asset-a7/` | IT asset A7 / CMDB | SQLite + JSON |
-| `src/examples/fixed-asset-tag-4x6/` | Fixed asset tag, landscape | CSV, 50 rows |
-| `src/examples/shipping-label-4x6/` | Shipping label, portrait | XLSX, 20 rows |
-| `src/examples/product-label-4x6/` | Product label, portrait | JSON, 10 rows |
+| `examples/it-asset-a7/` | IT asset A7 / CMDB | SQLite + JSON |
+| `examples/fixed-asset-tag-4x6/` | Fixed asset tag, landscape | CSV, 50 rows |
+| `examples/shipping-label-4x6/` | Shipping label, portrait | XLSX, 20 rows |
+| `examples/product-label-4x6/` | Product label, portrait | JSON, 10 rows |
 
 ## 13. Support and license
 

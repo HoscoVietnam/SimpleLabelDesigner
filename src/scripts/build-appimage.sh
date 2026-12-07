@@ -6,7 +6,7 @@
 # patched to /tmp/sld-wk4, which AppRun symlinks into the mounted AppDir.
 #
 # Usage: ./scripts/build-appimage.sh
-# Output: dist/SLD-x86_64.AppImage
+# Output: dist/SLD-<version>-linux-x64.AppImage
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,6 +17,9 @@ if [ ! -x build/bin/sld ]; then
   echo "build/bin/sld not found; run 'wails build' first" >&2
   exit 1
 fi
+
+VERSION="$(python3 -c 'import json; print(json.load(open("wails.json"))["info"]["productVersion"])')"
+APPIMAGE="dist/SLD-${VERSION}-linux-x64.AppImage"
 
 mkdir -p "$TOOLS" dist
 cd "$TOOLS"
@@ -32,7 +35,7 @@ ln -sf appimagetool-x86_64.AppImage appimagetool
 ln -sf linuxdeploy-plugin-gtk.sh linuxdeploy-plugin-gtk
 
 cd "$ROOT"
-rm -rf AppDir dist/SLD-x86_64.AppImage
+rm -rf AppDir "$APPIMAGE"
 mkdir -p AppDir/usr/bin
 cp build/bin/sld AppDir/usr/bin/sld
 cp build/appicon.png sld.png
@@ -121,9 +124,9 @@ exec "$HERE/usr/bin/sld" "$@"
 APPRUN
 chmod +x AppDir/AppRun
 
-ARCH=x86_64 appimagetool --no-appstream AppDir dist/SLD-x86_64.AppImage
+ARCH=x86_64 appimagetool --no-appstream AppDir "$APPIMAGE"
 
 # Keep the release folder self-contained alongside the AppImage.
 rm -rf dist/examples
 cp -a examples dist/examples
-sha256sum dist/SLD-x86_64.AppImage
+sha256sum "$APPIMAGE"

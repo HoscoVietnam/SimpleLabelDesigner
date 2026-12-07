@@ -16,6 +16,7 @@
     columns?: string[]
     fonts?: string[]
     barcodes?: string[]
+    record?: Record<string, unknown> | null
     group?: LayerGroup | null
     onselect: (id: string | null) => void
     onchange: () => void
@@ -31,6 +32,7 @@
     columns = [],
     fonts = ['Noto Sans'],
     barcodes = DEFAULT_BARCODE_IDS,
+    record = null,
     group = null,
     onselect,
     onchange,
@@ -60,9 +62,33 @@
     if (current && !allowed.has(current)) list.unshift(barcodeDef(current))
     return list
   })
+  function lookupRecordField(field: string): unknown {
+    if (!record) return undefined
+    let current: unknown = record
+    for (const part of field.split('.')) {
+      if (current === null || current === undefined || typeof current !== 'object') return undefined
+      current = (current as Record<string, unknown>)[part]
+    }
+    return current
+  }
+
+  function barcodeValue(el: LabelElement): string {
+    if (!el.barcode) return ''
+    if (el.binding?.field) {
+      const value = lookupRecordField(el.binding.field)
+      if (value !== undefined && value !== null) return String(value)
+    }
+    return el.barcode.data
+  }
+
   let barcodeIssue = $derived.by(() => {
     if (selected?.type !== 'barcode' || !selected.barcode) return null
-    return validateBarcodeData(selected.barcode.symbology, selected.barcode.data)
+    const value = barcodeValue(selected)
+    const issue = validateBarcodeData(selected.barcode.symbology, value)
+    if (issue && selected.binding?.field) {
+      return `${issue} (bound field “${selected.binding.field}” = “${value || 'empty'}”)`
+    }
+    return issue
   })
 
   function defaultLayout(): LabelLayout {
@@ -87,6 +113,11 @@
   function ensureSerial() {
     if (!template.serial) template.serial = { start: 1, step: 1, padding: 0 }
     return template.serial
+  }
+
+  function ensureCode() {
+    if (!template.code) template.code = { pattern: '', scope: 'template', start: 1, step: 1, padding: 4, reset: 'never' }
+    return template.code
   }
 
   const presetSizes: Record<string, { w: number; h: number; label: string }> = {
@@ -250,10 +281,15 @@
   function setBarcodeSymbology(id: string) {
     if (!selected?.barcode) return
     selected.barcode.symbology = id as typeof selected.barcode.symbology
-    const issue = validateBarcodeData(id, selected.barcode.data)
+    const value = barcodeValue(selected)
+    const issue = validateBarcodeData(id, value)
     if (issue) {
-      selected.barcode.data = barcodeSample(id)
-      barcodeNote = `Data was set to a valid ${barcodeDef(id).label} sample.`
+      if (selected.binding?.field) {
+        barcodeNote = `Bound field “${selected.binding.field}” value “${value}” is not valid for ${barcodeDef(id).label}. Pick a compatible field or symbology.`
+      } else {
+        selected.barcode.data = barcodeSample(id)
+        barcodeNote = `Data was set to a valid ${barcodeDef(id).label} sample.`
+      }
     } else {
       barcodeNote = ''
     }
@@ -481,6 +517,103 @@
           }}
         />
       </label>
+
+      <div class="layout-label">Code generator</div>
+      <p class="binding-hint">
+        Pattern supports data fields plus <code>&#123;&#123;seq&#125;&#125;</code>,
+        <code>&#123;&#123;seq:6&#125;&#125;</code>, <code>&#123;&#123;date:YYMMDD&#125;&#125;</code>
+        and <code>&#123;&#123;check&#125;&#125;</code>. Use <code>&#123;&#123;code&#125;&#125;</code>
+        in text, barcode or table cells.
+      </p>
+      <label class="field">
+        <span>Pattern</span>
+        <input
+          class="input"
+          placeholder={'GTX-{{product}}-{{seq:6}}-{{check}}'}
+          value={template.code?.pattern ?? ''}
+          oninput={(e) => {
+            ensureCode().pattern = e.currentTarget.value
+            commit()
+          }}
+        />
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>Scope</span>
+          <select
+            class="select"
+            value={template.code?.scope ?? 'template'}
+            onchange={(e) => {
+              ensureCode().scope = e.currentTarget.value as 'global' | 'template' | 'product' | 'lot'
+              commit()
+            }}
+          >
+            <option value="template">Template</option>
+            <option value="product">Product</option>
+            <option value="lot">Lot</option>
+            <option value="global">Global</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Reset</span>
+          <select
+            class="select"
+            value={template.code?.reset ?? 'never'}
+            onchange={(e) => {
+              ensureCode().reset = e.currentTarget.value as 'never' | 'daily' | 'monthly' | 'yearly'
+              commit()
+            }}
+          >
+            <option value="never">Never</option>
+            <option value="daily">Daily</option>
+            <option value="monthly">Monthly</option>
+            <option value="yearly">Yearly</option>
+          </select>
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span>Start</span>
+          <input
+            class="input"
+            type="number"
+            step="1"
+            value={template.code?.start ?? 1}
+            oninput={(e) => {
+              ensureCode().start = Number(e.currentTarget.value)
+              commit()
+            }}
+          />
+        </label>
+        <label class="field">
+          <span>Step</span>
+          <input
+            class="input"
+            type="number"
+            step="1"
+            value={template.code?.step ?? 1}
+            oninput={(e) => {
+              ensureCode().step = Number(e.currentTarget.value)
+              commit()
+            }}
+          />
+        </label>
+      </div>
+      <label class="field">
+        <span>Padding</span>
+        <input
+          class="input"
+          type="number"
+          min="0"
+          max="12"
+          step="1"
+          value={template.code?.padding ?? 4}
+          oninput={(e) => {
+            ensureCode().padding = Math.max(0, Math.min(12, Number(e.currentTarget.value)))
+            commit()
+          }}
+        />
+      </label>
     </section>
 
     {#if selected}
@@ -688,6 +821,12 @@
             </label>
           {/if}
           <p class="binding-hint">{barcodeDef(selected.barcode!.symbology).rule}</p>
+          {#if selected.binding?.field}
+            <p class="binding-hint">
+              Bound field <strong>{selected.binding.field}</strong> · value:
+              <code>{barcodeValue(selected) || 'empty'}</code>
+            </p>
+          {/if}
           {#if barcodeIssue}
             <p class="barcode-error">{barcodeIssue}</p>
           {/if}
@@ -698,6 +837,53 @@
             <input type="checkbox" bind:checked={selected.barcode!.showText} onchange={commit} />
             <span>Show human-readable text</span>
           </label>
+          {#if selected.barcode!.symbology !== 'qr' && selected.barcode!.symbology !== 'datamatrix' && selected.barcode!.symbology !== 'pdf417' && selected.barcode!.symbology !== 'aztec'}
+            <div class="field-row">
+              <label class="field">
+                <span>Text size (mm)</span>
+                <input
+                  class="input"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={selected.barcode!.textSizeMm ?? 0}
+                  oninput={(e) => {
+                    selected!.barcode!.textSizeMm = Number(e.currentTarget.value) || 0
+                    commit()
+                  }}
+                />
+              </label>
+              <label class="field">
+                <span>Text offset (mm)</span>
+                <input
+                  class="input"
+                  type="number"
+                  step="0.1"
+                  value={selected.barcode!.textOffsetMm ?? 0}
+                  oninput={(e) => {
+                    selected!.barcode!.textOffsetMm = Number(e.currentTarget.value) || 0
+                    commit()
+                  }}
+                />
+              </label>
+            </div>
+            {#if selected.barcode!.symbology === 'ean13' || selected.barcode!.symbology === 'ean8' || selected.barcode!.symbology === 'upca'}
+              <label class="field">
+                <span>Guard bar extension (mm)</span>
+                <input
+                  class="input"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={selected.barcode!.guardBarHeightMm ?? 0}
+                  oninput={(e) => {
+                    selected!.barcode!.guardBarHeightMm = Number(e.currentTarget.value) || 0
+                    commit()
+                  }}
+                />
+              </label>
+            {/if}
+          {/if}
         {:else if selected.type === 'rect' || selected.type === 'ellipse'}
           <label class="field">
             <span>Shape</span>

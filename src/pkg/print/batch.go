@@ -12,6 +12,8 @@ type BatchResult struct {
 	Bytes     int      `json:"bytes"`
 	Errors    []string `json:"errors,omitempty"`
 	Cancelled bool     `json:"cancelled,omitempty"`
+	JobID     string   `json:"jobId,omitempty"`
+	Duplicate bool     `json:"duplicate,omitempty"`
 }
 
 // SendBatchWithCancel resolves the template for every dataset row, sends one job

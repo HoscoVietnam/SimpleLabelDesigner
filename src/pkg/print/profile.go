@@ -23,6 +23,7 @@ type Profile struct {
 	OffsetYMM float64 `json:"offsetYMm"`
 	GapMM     float64 `json:"gapMm"`
 	MediaType string  `json:"mediaType"` // gap | blackmark | continuous
+	BuiltIn   bool    `json:"builtIn"`
 }
 
 // Result is returned after a print request.
@@ -32,6 +33,8 @@ type Result struct {
 	Address   string `json:"address"`
 	Bytes     int    `json:"bytes"`
 	Copies    int    `json:"copies"`
+	JobID     string `json:"jobId,omitempty"`
+	Duplicate bool   `json:"duplicate,omitempty"`
 }
 
 // DefaultProfiles returns the built-in profiles used by the demo workspace.
@@ -51,6 +54,7 @@ func DefaultProfiles() []Profile {
 			Speed:     4,
 			GapMM:     2,
 			MediaType: "gap",
+			BuiltIn:   true,
 		},
 		{
 			ID:        "xprinter-tspl-203",
@@ -65,6 +69,7 @@ func DefaultProfiles() []Profile {
 			Speed:     4,
 			GapMM:     2,
 			MediaType: "gap",
+			BuiltIn:   true,
 		},
 		{
 			ID:        "zebra-zpl-203-raster",
@@ -79,6 +84,7 @@ func DefaultProfiles() []Profile {
 			Speed:     4,
 			GapMM:     2,
 			MediaType: "gap",
+			BuiltIn:   true,
 		},
 	}
 }

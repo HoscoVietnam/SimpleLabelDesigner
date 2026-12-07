@@ -20,6 +20,7 @@ import type {
   PrintResult,
   PrinterProfile,
   Template,
+  TemplateLibraryItem,
   ValidationIssue,
 } from './types'
 
@@ -44,6 +45,7 @@ export interface AppApi {
   GetPrinterProfiles(): Promise<PrinterProfile[]>
   SavePrinterProfile(profile: PrinterProfile): Promise<PrinterProfile>
   ResetPrinterProfile(id: string): Promise<PrinterProfile>
+  DeletePrinterProfile(id: string): Promise<void>
   TestPrinterConnection(address: string): Promise<void>
   GetDefaultPrinter(): Promise<string>
   SetDefaultPrinter(id: string): Promise<void>
@@ -66,9 +68,16 @@ export interface AppApi {
   QuerySavedSQLServer(id: string, query: string): Promise<DataTable>
   DeleteDataSource(id: string): Promise<void>
   OpenTemplateFile(): Promise<Template | null>
+  OpenTemplatePath(path: string): Promise<Template | null>
+  GetTemplateFolder(): Promise<string>
+  SetTemplateFolder(path: string): Promise<string>
+  BrowseTemplateFolder(): Promise<string>
+  ListTemplateLibrary(): Promise<TemplateLibraryItem[]>
   ExportTemplateFile(template: Template): Promise<string>
-  ExportPage(template: Template, data: Record<string, unknown> | null, format: 'png' | 'jpeg' | 'pdf'): Promise<string>
-  ExportPageAt(template: Template, data: Record<string, unknown> | null, format: 'png' | 'jpeg' | 'pdf', index: number): Promise<string>
+  ExportPage(template: Template, data: Record<string, unknown> | null, format: 'png' | 'jpeg' | 'svg' | 'pdf'): Promise<string>
+  ExportPageAt(template: Template, data: Record<string, unknown> | null, format: 'png' | 'jpeg' | 'svg' | 'pdf', index: number): Promise<string>
+  ExportPages(template: Template, rows: Record<string, unknown>[], format: 'png' | 'jpeg' | 'svg' | 'pdf'): Promise<string>
+  ExportPagesRange(template: Template, rows: Record<string, unknown>[], format: 'png' | 'jpeg' | 'svg' | 'pdf', start: number, end: number): Promise<string>
   GetAPIInfo(): Promise<APIInfo>
   SetAPIEnabled(enabled: boolean): Promise<void>
   GetConnectors(): Promise<Connector[]>
@@ -100,6 +109,7 @@ function browserPrinters(): PrinterProfile[] {
       offsetYMm: 0,
       gapMm: 2,
       mediaType: 'gap',
+      builtIn: true,
     },
     {
       id: 'xprinter-tspl-203',
@@ -116,6 +126,7 @@ function browserPrinters(): PrinterProfile[] {
       offsetYMm: 0,
       gapMm: 2,
       mediaType: 'gap',
+      builtIn: true,
     },
     {
       id: 'zebra-zpl-203-raster',
@@ -132,6 +143,7 @@ function browserPrinters(): PrinterProfile[] {
       offsetYMm: 0,
       gapMm: 2,
       mediaType: 'gap',
+      builtIn: true,
     },
   ]
 }
@@ -248,6 +260,9 @@ const mockApi: AppApi = {
   async ResetPrinterProfile(id: string) {
     return clone(browserPrinters().find((p) => p.id === id) ?? browserPrinters()[0])
   },
+  async DeletePrinterProfile() {
+    // Browser preview keeps printer profiles in memory only.
+  },
   async TestPrinterConnection() {
     await new Promise((resolve) => setTimeout(resolve, 200))
   },
@@ -353,14 +368,39 @@ const mockApi: AppApi = {
   async OpenTemplateFile() {
     return clone(sampleTemplate)
   },
+  async OpenTemplatePath() {
+    return clone(sampleTemplate)
+  },
+  async GetTemplateFolder() {
+    return 'templates'
+  },
+  async SetTemplateFolder(path: string) {
+    return path
+  },
+  async BrowseTemplateFolder() {
+    return 'templates'
+  },
+  async ListTemplateLibrary() {
+    return [] as TemplateLibraryItem[]
+  },
   async ExportTemplateFile(template: Template) {
     return `${template.name || 'label'}.sld`
   },
-  async ExportPage(template: Template, data: Record<string, unknown> | null, format: 'png' | 'jpeg' | 'pdf') {
+  async ExportPage(template: Template, data: Record<string, unknown> | null, format: 'png' | 'jpeg' | 'svg' | 'pdf') {
     return this.ExportPageAt(template, data, format, 0)
   },
-  async ExportPageAt(template: Template, _data: Record<string, unknown> | null, format: 'png' | 'jpeg' | 'pdf') {
+  async ExportPageAt(template: Template, _data: Record<string, unknown> | null, format: 'png' | 'jpeg' | 'svg' | 'pdf') {
     return `${template.name || 'label'}.${format === 'jpeg' ? 'jpg' : format}`
+  },
+  async ExportPages(template: Template, _rows: Record<string, unknown>[], format: 'png' | 'jpeg' | 'svg' | 'pdf') {
+    return format === 'pdf'
+      ? `${template.name || 'label'}-all.pdf`
+      : `${template.name || 'label'}-all-${format}.zip`
+  },
+  async ExportPagesRange(template: Template, _rows: Record<string, unknown>[], format: 'png' | 'jpeg' | 'svg' | 'pdf', start: number, end: number) {
+    return format === 'pdf'
+      ? `${template.name || 'label'}-${start}-${end}.pdf`
+      : `${template.name || 'label'}-${start}-${end}-${format}.zip`
   },
   async ImportDataFile() {
     await new Promise((resolve) => setTimeout(resolve, 200))

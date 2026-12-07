@@ -5,6 +5,7 @@ import (
 
 	"github.com/fogleman/gg"
 	"github.com/withcoresystem/sld/pkg/label"
+	"golang.org/x/image/font"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -56,4 +57,18 @@ func TextOverflows(el label.Element) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// MeasureTextMM returns the advance width of text in millimetres at the given
+// font size. It is used by the vector exporters to position rich-text runs.
+func MeasureTextMM(text, family string, bold, italic bool, sizeMM float64) float64 {
+	text = norm.NFC.String(text)
+	if text == "" || sizeMM <= 0 {
+		return 0
+	}
+	face, err := fontFaceForText(family, bold, italic, sizeMM, text)
+	if err != nil {
+		return float64(len([]rune(text))) * sizeMM * 0.55
+	}
+	return float64(font.MeasureString(face, text)) / 64
 }

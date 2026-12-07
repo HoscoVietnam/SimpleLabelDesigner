@@ -15,7 +15,7 @@ import (
 	"github.com/withcoresystem/sld/pkg/render"
 )
 
-// Bytes renders the full media page and encodes it as png, jpeg or pdf.
+// Bytes renders the full media page and encodes it as png, jpeg, svg or pdf.
 func Bytes(t *label.Template, data map[string]any, format string) ([]byte, string, error) {
 	return BytesAt(t, data, format, 0)
 }
@@ -25,6 +25,13 @@ func BytesAt(t *label.Template, data map[string]any, format string, index int) (
 	format = strings.ToLower(strings.TrimSpace(format))
 	if format == "" {
 		format = "png"
+	}
+	if format == "svg" {
+		svg, err := SVG(t, data, index)
+		if err != nil {
+			return nil, "", err
+		}
+		return svg, "svg", nil
 	}
 	page, err := render.RenderPagePNG(t, render.PageOptions{
 		DPI:        t.DPI,
@@ -45,15 +52,7 @@ func BytesAt(t *label.Template, data map[string]any, format string, index int) (
 		}
 		return jpg, "jpg", nil
 	case "pdf":
-		jpg, err := pngToJPEG(page.PNG, 92)
-		if err != nil {
-			return nil, "", err
-		}
-		cfg, err := jpeg.DecodeConfig(bytes.NewReader(jpg))
-		if err != nil {
-			return nil, "", err
-		}
-		pdf, err := PDFFromJPEG(jpg, cfg.Width, cfg.Height, page.MediaWidthMM, page.MediaHeightMM)
+		pdf, err := PDF(t, data, index)
 		if err != nil {
 			return nil, "", err
 		}
@@ -79,48 +78,82 @@ func pngToJPEG(pngBytes []byte, quality int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// PDFImage is one page image for a PDF document.
+type PDFImage struct {
+	JPEG     []byte
+	PxW, PxH int
+	WidthMM  float64
+	HeightMM float64
+}
+
 // PDFFromJPEG builds a single-page PDF that fills the page with the image.
 func PDFFromJPEG(jpg []byte, pxW, pxH int, widthMM, heightMM float64) ([]byte, error) {
-	if len(jpg) == 0 || pxW <= 0 || pxH <= 0 {
-		return nil, fmt.Errorf("invalid JPEG payload")
+	return PDFFromJPEGPages([]PDFImage{{
+		JPEG: jpg, PxW: pxW, PxH: pxH, WidthMM: widthMM, HeightMM: heightMM,
+	}})
+}
+
+// PDFFromJPEGPages builds a multi-page PDF from one JPEG per page.
+func PDFFromJPEGPages(pages []PDFImage) ([]byte, error) {
+	if len(pages) == 0 {
+		return nil, fmt.Errorf("no pages")
 	}
-	pageW := widthMM / 25.4 * 72
-	pageH := heightMM / 25.4 * 72
-	if pageW <= 0 || pageH <= 0 {
-		return nil, fmt.Errorf("invalid page size")
+	for i, page := range pages {
+		if len(page.JPEG) == 0 || page.PxW <= 0 || page.PxH <= 0 {
+			return nil, fmt.Errorf("invalid JPEG payload on page %d", i+1)
+		}
+		if page.WidthMM <= 0 || page.HeightMM <= 0 {
+			return nil, fmt.Errorf("invalid page size on page %d", i+1)
+		}
 	}
 
 	var buf bytes.Buffer
-	offsets := make([]int, 0, 5)
-	obj := func(body string) {
+	offsets := make([]int, 0, 2+len(pages)*3)
+	obj := func(body []byte) {
 		offsets = append(offsets, buf.Len())
-		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", len(offsets), body)
+		fmt.Fprintf(&buf, "%d 0 obj\n", len(offsets))
+		buf.Write(body)
+		buf.WriteString("\nendobj\n")
 	}
+	objText := func(body string) { obj([]byte(body)) }
 
 	buf.WriteString("%PDF-1.4\n")
-	obj("<< /Type /Catalog /Pages 2 0 R >>")
-	obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
-	obj(fmt.Sprintf(
-		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.3f %.3f] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>",
-		pageW, pageH,
-	))
+	objText("<< /Type /Catalog /Pages 2 0 R >>")
 
-	offsets = append(offsets, buf.Len())
-	fmt.Fprintf(&buf,
-		"4 0 obj\n<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n",
-		pxW, pxH, len(jpg),
-	)
-	buf.Write(jpg)
-	buf.WriteString("\nendstream\nendobj\n")
+	kids := make([]string, 0, len(pages))
+	for i := range pages {
+		kids = append(kids, fmt.Sprintf("%d 0 R", 3+i*3))
+	}
+	objText(fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(pages)))
 
-	content := fmt.Sprintf("q %.3f 0 0 %.3f 0 0 cm /Im0 Do Q", pageW, pageH)
-	obj(fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content))
+	for i, page := range pages {
+		pageObj := 3 + i*3
+		imageObj := pageObj + 1
+		contentObj := pageObj + 2
+		pageW := page.WidthMM / 25.4 * 72
+		pageH := page.HeightMM / 25.4 * 72
+		objText(fmt.Sprintf(
+			"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.3f %.3f] /Resources << /XObject << /Im0 %d 0 R >> >> /Contents %d 0 R >>",
+			pageW, pageH, imageObj, contentObj,
+		))
+
+		offsets = append(offsets, buf.Len())
+		fmt.Fprintf(&buf,
+			"%d 0 obj\n<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n",
+			imageObj, page.PxW, page.PxH, len(page.JPEG),
+		)
+		buf.Write(page.JPEG)
+		buf.WriteString("\nendstream\nendobj\n")
+
+		content := fmt.Sprintf("q %.3f 0 0 %.3f 0 0 cm /Im0 Do Q", pageW, pageH)
+		objText(fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content))
+	}
 
 	xref := buf.Len()
-	buf.WriteString("xref\n0 6\n0000000000 65535 f \n")
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(offsets)+1)
 	for _, off := range offsets {
 		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
 	}
-	fmt.Fprintf(&buf, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xref)
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets)+1, xref)
 	return buf.Bytes(), nil
 }

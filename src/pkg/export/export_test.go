@@ -34,10 +34,10 @@ func TestExportFormats(t *testing.T) {
 				t.Fatalf("ext = %q", ext)
 			}
 		case "pdf":
-			if !bytes.HasPrefix(out, []byte("%PDF-1.4")) {
+			if !bytes.HasPrefix(out, []byte("%PDF-")) {
 				t.Fatalf("pdf header missing")
 			}
-			if !strings.Contains(string(out), "/Subtype /Image") || !strings.Contains(string(out), "%%EOF") {
+			if !strings.Contains(string(out), "/Type/Page") || !strings.Contains(string(out), "%%EOF") {
 				t.Fatalf("pdf structure incomplete")
 			}
 			if ext != "pdf" {

@@ -2,7 +2,10 @@
   import { onMount, tick } from 'svelte'
   import {
     AlertTriangle,
+    AlignCenter,
     AlignCenterHorizontal,
+    AlignLeft,
+    AlignRight,
     AlignCenterVertical,
     AlignEndHorizontal,
     AlignEndVertical,
@@ -14,7 +17,6 @@
     ArrowRight,
     ArrowUp,
     Barcode,
-    ChevronDown,
     Circle,
     ClipboardPaste,
     Copy,
@@ -30,6 +32,7 @@
     FolderOpen,
     Grid3X3,
     Group as GroupIcon,
+    Hand,
     Hexagon,
     Highlighter,
     Image as ImageIcon,
@@ -39,6 +42,7 @@
     Lock,
     Magnet,
     Maximize2,
+    MousePointer2,
     Minus,
     Pentagon,
     PanelLeft,
@@ -111,6 +115,7 @@
     TableCell,
     TableSpec,
     Template,
+    TemplateLibraryItem,
     TextRun,
     ValidationIssue,
   } from './lib/types'
@@ -147,9 +152,13 @@
   let fonts = $state<string[]>(['Noto Sans'])
   let newConfirmOpen = $state(false)
   let closeConfirmOpen = $state(false)
-  let exportMenuOpen = $state(false)
-  let exportButton = $state<HTMLButtonElement | null>(null)
-  let exportMenuPos = $state({ x: 0, y: 0 })
+  let exportOpen = $state(false)
+  let exportFormat = $state<'png' | 'jpeg' | 'svg' | 'pdf'>('pdf')
+  let exportScope = $state<'current' | 'all' | 'range'>('current')
+  let exportRangeStart = $state(1)
+  let exportRangeEnd = $state(10)
+  let exportBusy = $state(false)
+  let exportError = $state('')
   let codeImportOpen = $state(false)
   let codeImportText = $state('')
   let codeImportFormat = $state('auto')
@@ -213,12 +222,29 @@
   let draftPromptOpen = $state(false)
   let autosaveReady = $state(false)
   let settingsOpen = $state(false)
+  let templateLibraryOpen = $state(false)
+  let templateLibrary = $state<TemplateLibraryItem[]>([])
+  let templateLibraryBusy = $state(false)
+  let templateLibraryError = $state('')
+  let templateFolder = $state('')
+  let templateSearch = $state('')
   let documentInfoOpen = $state(false)
   let metadataDraft = $state<DocumentMetadata | null>(null)
   let metadataTags = $state('')
   let metadataCustom = $state<Array<{ key: string; value: string }>>([])
   let helpOpen = $state(false)
+  let helpZoom = $state(1)
   let helpHtml = $derived(marked.parse(helpMarkdown) as string)
+
+  function helpZoomIn() {
+    helpZoom = Math.min(2, Math.round((helpZoom + 0.1) * 10) / 10)
+  }
+  function helpZoomOut() {
+    helpZoom = Math.max(0.7, Math.round((helpZoom - 0.1) * 10) / 10)
+  }
+  function helpZoomReset() {
+    helpZoom = 1
+  }
   let printerSettingsOpen = $state(false)
   let printerDraft = $state<PrinterProfile | null>(null)
   let printerSettingsError = $state('')
@@ -237,6 +263,13 @@
   let showGrid = $state(true)
   let showSnap = $state(true)
   const BARCODE_SETTINGS_KEY = 'sld.enabledBarcodes'
+  const tableAlignGroups = [
+    { kind: 'header', label: 'Header' },
+    { kind: 'data', label: 'Data' },
+    { kind: 'cell', label: 'Cell' },
+  ] as const
+  type TableAlignKind = (typeof tableAlignGroups)[number]['kind']
+
   function loadEnabledBarcodes(): string[] {
     try {
       const raw = localStorage.getItem(BARCODE_SETTINGS_KEY)
@@ -270,6 +303,7 @@
   let rightDockOpen = $state(true)
   let fitNonce = $state(0)
   let zoom = $state(1)
+  let activeTool = $state<'select' | 'hand'>('select')
   let history = $state<string[]>([])
   let historyIndex = $state(-1)
   let savedHistoryIndex = $state(-1)
@@ -341,6 +375,11 @@
   let selectedPrinter = $derived(printers.find((p) => p.id === selectedPrinterId) ?? null)
   let currentData = $derived(dataset?.rows[dataRowIndex] ?? null)
   let selectedSource = $derived(dataSources.find((source) => source.id === selectedSourceId) ?? null)
+  let filteredTemplates = $derived.by(() => {
+    const q = templateSearch.trim().toLowerCase()
+    if (!q) return templateLibrary
+    return templateLibrary.filter((item) => `${item.name} ${item.id} ${item.path}`.toLowerCase().includes(q))
+  })
 
   $effect(() => {
     if (!template?.name) return
@@ -731,11 +770,22 @@
     void refreshPagePreview(true)
   }
 
-  function stepPagePreview(delta: number) {
+  function stepDataRecord(delta: number) {
     if (!dataset || dataset.rows.length === 0) return
     dataRowIndex = (dataRowIndex + delta + dataset.rows.length) % dataset.rows.length
     scheduleRender()
     if (pagePreviewOpen) void refreshPagePreview(false)
+  }
+
+  function stepDataRecordTo(index: number) {
+    if (!dataset || dataset.rows.length === 0) return
+    dataRowIndex = Math.max(0, Math.min(dataset.rows.length - 1, index))
+    scheduleRender()
+    if (pagePreviewOpen) void refreshPagePreview(false)
+  }
+
+  function stepPagePreview(delta: number) {
+    stepDataRecord(delta)
   }
 
   function startPrintDialog() {
@@ -765,6 +815,62 @@
   function openSettings() {
     settingsOpen = true
     void loadPrintHistory()
+    void api.GetTemplateFolder().then((path) => (templateFolder = path)).catch(() => {})
+  }
+
+  async function openTemplateLibrary() {
+    templateLibraryOpen = true
+    await refreshTemplateLibrary()
+  }
+
+  async function refreshTemplateLibrary() {
+    templateLibraryBusy = true
+    templateLibraryError = ''
+    try {
+      templateFolder = await api.GetTemplateFolder()
+      templateLibrary = await api.ListTemplateLibrary()
+    } catch (err) {
+      templateLibraryError = String(err)
+    } finally {
+      templateLibraryBusy = false
+    }
+  }
+
+  async function chooseTemplateFolder() {
+    try {
+      const path = await api.BrowseTemplateFolder()
+      if (!path) return
+      templateFolder = path
+      await refreshTemplateLibrary()
+      status = `Template folder · ${path}`
+    } catch (err) {
+      templateLibraryError = String(err)
+    }
+  }
+
+  async function openLibraryTemplate(item: TemplateLibraryItem) {
+    if (!item.path) return
+    if (hasUnsavedChanges()) {
+      status = 'Save or discard changes before opening another template'
+      return
+    }
+    try {
+      const opened = await api.OpenTemplatePath(item.path)
+      if (!opened) return
+      template = normalizeTemplate(opened)
+      resetActiveDataset()
+      selectedId = null
+      selectedGroupId = null
+      multiIds = []
+      dirty = false
+      revision += 1
+      resetHistory()
+      scheduleRender()
+      templateLibraryOpen = false
+      status = `Opened ${opened.name}`
+    } catch (err) {
+      templateLibraryError = String(err)
+    }
   }
 
   async function toggleIntegrationAPI(enabled: boolean) {
@@ -845,15 +951,74 @@
     printerTestResult = ''
   }
 
+  function printerLanguage(profile: PrinterProfile): 'zpl' | 'tspl' | 'raster' {
+    return profile.mode === 'raster' ? 'raster' : profile.protocol
+  }
+
+  function setPrinterLanguage(profile: PrinterProfile, value: string) {
+    if (value === 'raster') {
+      profile.protocol = 'zpl'
+      profile.mode = 'raster'
+    } else if (value === 'tspl') {
+      profile.protocol = 'tspl'
+      profile.mode = 'native'
+    } else {
+      profile.protocol = 'zpl'
+      profile.mode = 'native'
+    }
+  }
+
+  function addPrinterDraft() {
+    const base = printers.find((p) => p.id === 'zebra-zpl-203') ?? printers[0]
+    if (!base) return
+    printerDraft = {
+      ...base,
+      id: `prn_${Date.now()}`,
+      name: 'New printer',
+      address: '127.0.0.1:9100',
+      protocol: 'zpl',
+      mode: 'native',
+      builtIn: false,
+    }
+    printerTestResult = ''
+    printerSettingsError = ''
+  }
+
   async function savePrinterDraft() {
     if (!printerDraft) return
     printerSettingsBusy = true
     printerSettingsError = ''
     try {
       const saved = await api.SavePrinterProfile($state.snapshot(printerDraft) as PrinterProfile)
-      printers = printers.map((p) => (p.id === saved.id ? saved : p))
+      printers = printers.some((p) => p.id === saved.id)
+        ? printers.map((p) => (p.id === saved.id ? saved : p))
+        : [...printers, saved]
       printerDraft = { ...saved }
       status = `Saved printer · ${saved.name}`
+    } catch (err) {
+      printerSettingsError = String(err)
+    } finally {
+      printerSettingsBusy = false
+    }
+  }
+
+  async function deletePrinterDraft() {
+    if (!printerDraft || printerDraft.builtIn) return
+    if (!window.confirm(`Delete printer “${printerDraft.name}”?`)) return
+    printerSettingsBusy = true
+    printerSettingsError = ''
+    try {
+      await api.DeletePrinterProfile(printerDraft.id)
+      printers = printers.filter((p) => p.id !== printerDraft?.id)
+      if (defaultPrinterId === printerDraft.id) {
+        defaultPrinterId = printers[0]?.id ?? ''
+      }
+      if (selectedPrinterId === printerDraft.id) {
+        selectedPrinterId = defaultPrinterId || printers[0]?.id || ''
+      }
+      printerDraft = printers[0] ? { ...printers[0] } : null
+      printerTestResult = ''
+      status = 'Printer deleted'
     } catch (err) {
       printerSettingsError = String(err)
     } finally {
@@ -1066,27 +1231,68 @@
     }
   }
 
-  function toggleExportMenu() {
-    if (!exportMenuOpen && exportButton) {
-      const rect = exportButton.getBoundingClientRect()
-      exportMenuPos = { x: Math.round(rect.left), y: Math.round(rect.bottom + 4) }
+  function openExportDialog() {
+    exportError = ''
+    exportBusy = false
+    const total = dataset?.rows.length ?? 0
+    if (total === 0) {
+      exportScope = 'current'
+      exportRangeStart = 1
+    } else {
+      exportRangeStart = Math.max(1, Math.min(total, Math.trunc(exportRangeStart) || 1))
+      exportRangeEnd = Math.max(exportRangeStart, Math.min(total, Math.trunc(exportRangeEnd) || exportRangeStart))
     }
-    exportMenuOpen = !exportMenuOpen
+    exportOpen = true
   }
 
-  async function exportTemplateFile() {
-    exportMenuOpen = false
+  function normalizedExportRange() {
+    const total = dataset?.rows.length ?? 0
+    if (total === 0) return { start: 1, end: 0 }
+    const start = Math.max(1, Math.min(total, Math.trunc(exportRangeStart) || 1))
+    const end = Math.max(start, Math.min(total, Math.trunc(exportRangeEnd) || start))
+    return { start, end }
+  }
+
+  function selectExportRange() {
+    if (!dataset || dataset.rows.length === 0) return
+    exportScope = 'range'
+    const range = normalizedExportRange()
+    exportRangeStart = range.start
+    exportRangeEnd = range.end
+  }
+
+  async function runExport() {
     const payload = snapshot()
     if (!payload) return
+    if (exportScope !== 'current' && (!dataset || dataset.rows.length === 0)) {
+      exportError = 'No data records loaded'
+      return
+    }
+    exportBusy = true
+    exportError = ''
     try {
-      const path = await api.ExportTemplateFile(payload)
+      let path: string
+      let scopeLabel: string
+      if (exportScope === 'all') {
+        path = await api.ExportPages(payload, dataset!.rows, exportFormat)
+        scopeLabel = 'all records'
+      } else if (exportScope === 'range') {
+        const range = normalizedExportRange()
+        exportRangeStart = range.start
+        exportRangeEnd = range.end
+        path = await api.ExportPagesRange(payload, dataset!.rows, exportFormat, range.start, range.end)
+        scopeLabel = `records ${range.start}–${range.end}`
+      } else {
+        path = await api.ExportPageAt(payload, currentData, exportFormat, dataRowIndex)
+        scopeLabel = 'current record'
+      }
       if (!path) return
-      const base = path.split(/[\\/]/).pop()?.replace(/\.sld$/i, '') ?? ''
-      if (base && template) template.name = base
-      status = `Exported · ${path}`
+      status = `Exported ${exportFormat.toUpperCase()} (${scopeLabel}) · ${path}`
+      exportOpen = false
     } catch (err) {
-      error = String(err)
-      status = 'Export failed'
+      exportError = String(err)
+    } finally {
+      exportBusy = false
     }
   }
 
@@ -1102,20 +1308,6 @@
     autosaveReady = false
     await api.ClearDraft()
     await api.ConfirmClose()
-  }
-
-  async function exportPage(format: 'png' | 'jpeg' | 'pdf') {
-    exportMenuOpen = false
-    const payload = snapshot()
-    if (!payload) return
-    try {
-      const path = await api.ExportPageAt(payload, currentData, format, dataRowIndex)
-      if (!path) return
-      status = `Exported ${format.toUpperCase()} · ${path}`
-    } catch (err) {
-      error = String(err)
-      status = 'Export failed'
-    }
   }
 
   function openData() {
@@ -1207,6 +1399,8 @@
       query: '',
       lastRun: '',
       lastStatus: '',
+      watermarkColumn: '',
+      watermark: '',
     }
   }
 
@@ -2629,6 +2823,98 @@
     else focusedTableCell.verticalAlign = next as TableCell['verticalAlign']
   }
 
+  function tableAlignValue(kind: TableAlignKind, axis: 'horizontal' | 'vertical'): string {
+    if (kind === 'cell') {
+      return axis === 'horizontal' ? (focusedTableCell?.align ?? '') : (focusedTableCell?.verticalAlign ?? '')
+    }
+    const table = tableDraft?.table
+    if (!table) return ''
+    if (kind === 'header') {
+      return axis === 'horizontal' ? (table.headerAlign ?? '') : (table.headerVerticalAlign ?? '')
+    }
+    return axis === 'horizontal' ? (table.dataAlign ?? '') : (table.dataVerticalAlign ?? '')
+  }
+
+  function setTableAlign(kind: TableAlignKind, axis: 'horizontal' | 'vertical', value: string) {
+    if (kind === 'cell') {
+      setTableCellAlign(axis, value)
+      return
+    }
+    setTableDefaultAlign(kind, axis, value)
+  }
+
+  function applyCellAlignToAll() {
+    const table = tableDraft?.table
+    if (!table || !focusedTableCell) return
+    for (const row of table.rows) {
+      for (const cell of row.cells) {
+        cell.align = focusedTableCell.align
+        cell.verticalAlign = focusedTableCell.verticalAlign
+      }
+    }
+  }
+
+  function tableCellText(cell: TableCell): string {
+    if (cell.runs?.length) return cell.runs.map((run) => run.text).join('')
+    return cell.text ?? ''
+  }
+
+  function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): number {
+    let lines = 0
+    for (const paragraph of text.split('\n')) {
+      const words = paragraph.trim().split(/\s+/).filter(Boolean)
+      if (words.length === 0) {
+        lines++
+        continue
+      }
+      let current = ''
+      let count = 1
+      for (const word of words) {
+        const next = current ? `${current} ${word}` : word
+        if (ctx.measureText(next).width <= maxWidth || !current) {
+          current = next
+        } else {
+          count++
+          current = word
+        }
+      }
+      lines += count
+    }
+    return Math.max(1, lines)
+  }
+
+  function fitTableRows() {
+    const table = tableDraft?.table
+    if (!table) return
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const mmToPx = 96 / 25.4
+    const ptToPx = 96 / 72
+    const padValue = table.cellPaddingMm ?? 1
+    const pad = padValue > 0 ? padValue : 1
+    table.rows.forEach((row, ri) => {
+      let height = 3
+      for (let ci = 0; ci < table.columns.length; ci++) {
+        const cell = row.cells[ci]
+        if (!cell) continue
+        const text = tableCellText(cell).trim()
+        if (!text) continue
+        const header = ri < (table.headerRows ?? 0)
+        const sizePt = cell.fontSizePt ?? tableDraft?.style.fontSizePt ?? 8
+        const family = cell.fontFamily ?? tableDraft?.style.fontFamily ?? 'Noto Sans'
+        ctx.font = `${cell.bold || header ? '600 ' : ''}${sizePt * ptToPx}px "${family}", sans-serif`
+        const contentMm = Math.max(1, table.columns[ci] - 2 * pad)
+        const lines = wrapTextLines(ctx, text, contentMm * mmToPx)
+        const textH = lines * sizePt * ptToPx * 1.28
+        const total = textH / mmToPx + 2 * pad + 0.4
+        height = Math.max(height, total)
+      }
+      row.heightMm = Math.ceil(height * 10) / 10
+    })
+    syncTableSize()
+  }
+
   function setTableCellFont(family: string) {
     if (!focusedTableCell) return
     focusedTableCell.fontFamily = family || undefined
@@ -2696,6 +2982,14 @@
       target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable),
     )
     const meta = event.ctrlKey || event.metaKey
+    if (!meta && !inTextField && !helpOpen && event.key.toLowerCase() === 'v') {
+      activeTool = 'select'
+      return
+    }
+    if (!meta && !inTextField && !helpOpen && event.key.toLowerCase() === 'h') {
+      activeTool = 'hand'
+      return
+    }
     if (meta && event.key.toLowerCase() === 's' && event.shiftKey) {
       event.preventDefault()
       void saveAs()
@@ -2777,6 +3071,21 @@
     if (meta && event.key.toLowerCase() === 'y' && !inTextField) {
       event.preventDefault()
       redo()
+    }
+    if (helpOpen && meta && event.key === '0') {
+      event.preventDefault()
+      helpZoomReset()
+      return
+    }
+    if (helpOpen && meta && (event.key === '+' || event.key === '=')) {
+      event.preventDefault()
+      helpZoomIn()
+      return
+    }
+    if (helpOpen && meta && event.key === '-') {
+      event.preventDefault()
+      helpZoomOut()
+      return
     }
     if (meta && event.key === '0') {
       event.preventDefault()
@@ -2876,19 +3185,10 @@
           <FileCode2 size={16} />
           <span>Import code</span>
         </button>
-        <div class="tb-menu-wrap">
-          <button
-            class="tb-btn"
-            bind:this={exportButton}
-            title="Export template, image or PDF"
-            aria-expanded={exportMenuOpen}
-            onclick={toggleExportMenu}
-          >
-            <FileDown size={16} />
-            <span>Export</span>
-            <ChevronDown size={13} />
-          </button>
-        </div>
+        <button class="tb-btn" title="Export image or PDF" onclick={openExportDialog}>
+          <FileDown size={16} />
+          <span>Export</span>
+        </button>
         <button class="tb-btn" title="Preview media page" onclick={openPagePreview} disabled={!template}>
           <Eye size={16} />
           <span>Preview</span>
@@ -2968,6 +3268,9 @@
       <div class="tb-spacer"></div>
 
       <div class="tb-group">
+        <button class="tb-btn icon-only" title="Template library" onclick={openTemplateLibrary}>
+          <Grid3X3 size={16} />
+        </button>
         <button class="tb-btn icon-only" title="App settings" onclick={openSettings}>
           <Settings size={16} />
         </button>
@@ -3368,6 +3671,29 @@
         <div class="tb-sep"></div>
 
         <div class="tb-group">
+          <button
+            class="tb-btn icon-only"
+            class:active={activeTool === 'select'}
+            title="Select tool (V)"
+            aria-pressed={activeTool === 'select'}
+            onclick={() => (activeTool = 'select')}
+          >
+            <MousePointer2 size={16} />
+          </button>
+          <button
+            class="tb-btn icon-only"
+            class:active={activeTool === 'hand'}
+            title="Hand tool (H) · middle-drag pans in any tool"
+            aria-pressed={activeTool === 'hand'}
+            onclick={() => (activeTool = 'hand')}
+          >
+            <Hand size={16} />
+          </button>
+        </div>
+
+        <div class="tb-sep"></div>
+
+        <div class="tb-group">
           <button class="tb-btn icon-only" title="Zoom out (Ctrl+-)" onclick={zoomOut}>
             <ZoomOut size={16} />
           </button>
@@ -3381,28 +3707,16 @@
           </button>
         </div>
 
-        <span class="context-hint">Ctrl-click to add · drag empty area or Alt-drag to box-select.</span>
+        <span class="context-hint">
+          {#if activeTool === 'hand'}
+            Hand tool · drag to pan · middle-drag pans in any tool · V select
+          {:else}
+            Ctrl-click to add · drag empty area or Alt-drag to box-select · middle-drag to pan
+          {/if}
+        </span>
       {/if}
     </div>
   </div>
-
-  {#if exportMenuOpen}
-    <div class="tb-menu-backdrop" role="presentation" onclick={() => (exportMenuOpen = false)}></div>
-    <div class="tb-menu" role="menu" style="left: {exportMenuPos.x}px; top: {exportMenuPos.y}px">
-      <button role="menuitem" onclick={exportTemplateFile}>
-        <strong>Template</strong><span>.sld</span>
-      </button>
-      <button role="menuitem" onclick={() => exportPage('png')}>
-        <strong>Image</strong><span>PNG</span>
-      </button>
-      <button role="menuitem" onclick={() => exportPage('jpeg')}>
-        <strong>Image</strong><span>JPEG</span>
-      </button>
-      <button role="menuitem" onclick={() => exportPage('pdf')}>
-        <strong>Document</strong><span>PDF</span>
-      </button>
-    </div>
-  {/if}
 
   <div
     class="workspace"
@@ -3493,6 +3807,7 @@
           {showSnap}
           {fitNonce}
           {zoom}
+          tool={activeTool}
           previewUrl={preview?.dataUrl ?? ''}
           {previewNonce}
           onselect={selectElement}
@@ -3519,6 +3834,8 @@
               {fonts}
               group={selectedGroup}
               columns={dataset?.columns ?? []}
+              barcodes={enabledBarcodes}
+              record={currentData}
               onselect={selectElement}
               onchange={markDirty}
               onungroup={ungroupSelected}
@@ -3773,7 +4090,37 @@
     {/if}
     {#if dataset}
       <span class="status-sep"></span>
-      <span class="status-item">Data: {dataset.name} · {dataRowIndex + 1}/{dataset.rows.length}</span>
+      <span class="status-item record-nav">
+        <button
+          class="status-nav edge"
+          type="button"
+          title="First record"
+          onclick={() => stepDataRecordTo(0)}
+          disabled={(dataset?.rows.length ?? 0) < 2}
+        >{'<<'}</button>
+        <button
+          class="status-nav"
+          type="button"
+          title="Previous record"
+          onclick={() => stepDataRecord(-1)}
+          disabled={(dataset?.rows.length ?? 0) < 2}
+        >‹</button>
+        <span>Data: {dataset.name} · {dataRowIndex + 1}/{dataset.rows.length}</span>
+        <button
+          class="status-nav"
+          type="button"
+          title="Next record"
+          onclick={() => stepDataRecord(1)}
+          disabled={(dataset?.rows.length ?? 0) < 2}
+        >›</button>
+        <button
+          class="status-nav edge"
+          type="button"
+          title="Last record"
+          onclick={() => stepDataRecordTo((dataset?.rows.length ?? 1) - 1)}
+          disabled={(dataset?.rows.length ?? 0) < 2}
+        >{'>>'}</button>
+      </span>
     {/if}
     <span class="status-spacer"></span>
     {#if !isWails}<span class="status-item mock">Browser preview</span>{/if}
@@ -4139,79 +4486,71 @@
           </label>
         </div>
         <div class="table-editor-toolbar table-align-toolbar">
-          <span class="tb-inline-label">Header</span>
-          <select
-            class="tb-select"
-            title="Header horizontal alignment"
-            value={tableDraft.table.headerAlign ?? ''}
-            onchange={(e) => setTableDefaultAlign('header', 'horizontal', e.currentTarget.value)}
-          >
-            <option value="">H: inherit</option>
-            <option value="left">H: left</option>
-            <option value="center">H: center</option>
-            <option value="right">H: right</option>
-          </select>
-          <select
-            class="tb-select"
-            title="Header vertical alignment"
-            value={tableDraft.table.headerVerticalAlign ?? ''}
-            onchange={(e) => setTableDefaultAlign('header', 'vertical', e.currentTarget.value)}
-          >
-            <option value="">V: inherit</option>
-            <option value="top">V: top</option>
-            <option value="middle">V: middle</option>
-            <option value="bottom">V: bottom</option>
-          </select>
-          <div class="tb-sep"></div>
-          <span class="tb-inline-label">Data</span>
-          <select
-            class="tb-select"
-            title="Data rows horizontal alignment"
-            value={tableDraft.table.dataAlign ?? ''}
-            onchange={(e) => setTableDefaultAlign('data', 'horizontal', e.currentTarget.value)}
-          >
-            <option value="">H: inherit</option>
-            <option value="left">H: left</option>
-            <option value="center">H: center</option>
-            <option value="right">H: right</option>
-          </select>
-          <select
-            class="tb-select"
-            title="Data rows vertical alignment"
-            value={tableDraft.table.dataVerticalAlign ?? ''}
-            onchange={(e) => setTableDefaultAlign('data', 'vertical', e.currentTarget.value)}
-          >
-            <option value="">V: inherit</option>
-            <option value="top">V: top</option>
-            <option value="middle">V: middle</option>
-            <option value="bottom">V: bottom</option>
-          </select>
-          <div class="tb-sep"></div>
-          <span class="tb-inline-label">Cell</span>
-          <select
-            class="tb-select"
-            title="Focused cell horizontal alignment override"
-            value={focusedTableCell?.align ?? ''}
-            disabled={!focusedTableCell}
-            onchange={(e) => setTableCellAlign('horizontal', e.currentTarget.value)}
-          >
-            <option value="">H: inherit</option>
-            <option value="left">H: left</option>
-            <option value="center">H: center</option>
-            <option value="right">H: right</option>
-          </select>
-          <select
-            class="tb-select"
-            title="Focused cell vertical alignment override"
-            value={focusedTableCell?.verticalAlign ?? ''}
-            disabled={!focusedTableCell}
-            onchange={(e) => setTableCellAlign('vertical', e.currentTarget.value)}
-          >
-            <option value="">V: inherit</option>
-            <option value="top">V: top</option>
-            <option value="middle">V: middle</option>
-            <option value="bottom">V: bottom</option>
-          </select>
+          {#each tableAlignGroups as group (group.kind)}
+            <span class="tb-inline-label">{group.label}</span>
+            <div class="tb-align-group">
+              <button
+                class="tb-btn icon-only"
+                class:active={tableAlignValue(group.kind, 'horizontal') === 'left'}
+                disabled={group.kind === 'cell' && !focusedTableCell}
+                title="{group.label}: align left"
+                onclick={() => setTableAlign(group.kind, 'horizontal', 'left')}
+              ><AlignLeft size={14} /></button>
+              <button
+                class="tb-btn icon-only"
+                class:active={tableAlignValue(group.kind, 'horizontal') === 'center'}
+                disabled={group.kind === 'cell' && !focusedTableCell}
+                title="{group.label}: align center"
+                onclick={() => setTableAlign(group.kind, 'horizontal', 'center')}
+              ><AlignCenter size={14} /></button>
+              <button
+                class="tb-btn icon-only"
+                class:active={tableAlignValue(group.kind, 'horizontal') === 'right'}
+                disabled={group.kind === 'cell' && !focusedTableCell}
+                title="{group.label}: align right"
+                onclick={() => setTableAlign(group.kind, 'horizontal', 'right')}
+              ><AlignRight size={14} /></button>
+            </div>
+            <div class="tb-align-group">
+              <button
+                class="tb-btn icon-only"
+                class:active={tableAlignValue(group.kind, 'vertical') === 'top'}
+                disabled={group.kind === 'cell' && !focusedTableCell}
+                title="{group.label}: align top"
+                onclick={() => setTableAlign(group.kind, 'vertical', 'top')}
+              ><AlignStartVertical size={14} /></button>
+              <button
+                class="tb-btn icon-only"
+                class:active={tableAlignValue(group.kind, 'vertical') === 'middle'}
+                disabled={group.kind === 'cell' && !focusedTableCell}
+                title="{group.label}: align middle"
+                onclick={() => setTableAlign(group.kind, 'vertical', 'middle')}
+              ><AlignCenterVertical size={14} /></button>
+              <button
+                class="tb-btn icon-only"
+                class:active={tableAlignValue(group.kind, 'vertical') === 'bottom'}
+                disabled={group.kind === 'cell' && !focusedTableCell}
+                title="{group.label}: align bottom"
+                onclick={() => setTableAlign(group.kind, 'vertical', 'bottom')}
+              ><AlignEndVertical size={14} /></button>
+            </div>
+            <button
+              class="tb-btn icon-only"
+              disabled={group.kind === 'cell' && !focusedTableCell}
+              title="{group.label}: inherit element alignment"
+              onclick={() => {
+                setTableAlign(group.kind, 'horizontal', '')
+                setTableAlign(group.kind, 'vertical', '')
+              }}
+            >↺</button>
+            <div class="tb-sep"></div>
+          {/each}
+          <button class="tb-btn" title="Apply focused cell alignment to every cell" onclick={applyCellAlignToAll} disabled={!focusedTableCell}>
+            All cells
+          </button>
+          <button class="tb-btn" title="Grow row heights so text is not clipped" onclick={fitTableRows}>
+            Fit rows
+          </button>
           <div class="tb-sep"></div>
           <span class="tb-inline-label">Font</span>
           <select
@@ -4248,14 +4587,51 @@
             A−
           </button>
           <button class="tb-btn" title="Apply this cell's font to all cells" onclick={applyCellFontToAll} disabled={!focusedTableCell}>
-            All
+            All fonts
           </button>
         </div>
         <div class="modal-body table-editor-body">
           <table class="table-editor-grid">
+            <thead>
+              <tr>
+                <th class="size-head">mm</th>
+                {#each tableDraft.table.columns as col, ci (ci)}
+                  <th>
+                    <input
+                      class="tb-number grid-size"
+                      type="number"
+                      min="3"
+                      step="0.5"
+                      value={col}
+                      title="Column {ci + 1} width (mm)"
+                      oninput={(e) => {
+                        if (!tableDraft?.table) return
+                        tableDraft.table.columns[ci] = Math.max(3, Number(e.currentTarget.value) || 3)
+                        syncTableSize()
+                      }}
+                    />
+                  </th>
+                {/each}
+              </tr>
+            </thead>
             <tbody>
               {#each tableDraft.table.rows as row, ri (ri)}
                 <tr>
+                  <th>
+                    <input
+                      class="tb-number grid-size"
+                      type="number"
+                      min="3"
+                      step="0.5"
+                      value={row.heightMm}
+                      title="Row {ri + 1} height (mm)"
+                      oninput={(e) => {
+                        if (!tableDraft?.table) return
+                        tableDraft.table.rows[ri].heightMm = Math.max(3, Number(e.currentTarget.value) || 3)
+                        syncTableSize()
+                      }}
+                    />
+                  </th>
                   {#each row.cells as cell, ci (ci)}
                     <td class:header={ri < (tableDraft.table.headerRows ?? 0)}>
                       <textarea
@@ -4340,9 +4716,14 @@
           <button class="modal-close" title="Close" onclick={() => (helpOpen = false)}>×</button>
         </header>
         <div class="modal-body help-body">
-          <article class="help-markdown">{@html helpHtml}</article>
+          <article class="help-markdown" style="zoom: {helpZoom}">{@html helpHtml}</article>
         </div>
         <footer class="modal-foot">
+          <div class="help-zoom" role="group" aria-label="Help zoom">
+            <button class="btn" type="button" title="Zoom out (Ctrl+-)" onclick={helpZoomOut}>−</button>
+            <button class="btn" type="button" title="Reset zoom (Ctrl+0)" onclick={helpZoomReset}>{Math.round(helpZoom * 100)}%</button>
+            <button class="btn" type="button" title="Zoom in (Ctrl++)" onclick={helpZoomIn}>+</button>
+          </div>
           <button class="btn primary" onclick={() => (helpOpen = false)}>Close</button>
         </footer>
       </div>
@@ -4427,6 +4808,15 @@
         </header>
         <div class="modal-body">
           <label class="field">
+            <span>Template ID</span>
+            <div class="id-copy">
+              <code>{template?.id || 'not saved'}</code>
+              {#if template?.id}
+                <button class="btn" type="button" onclick={() => copyText(template!.id, 'Template ID')}>Copy</button>
+              {/if}
+            </div>
+          </label>
+          <label class="field">
             <span>Description</span>
             <input class="input" bind:value={metadataDraft.description} placeholder="IT asset label for the Hanoi office" />
           </label>
@@ -4490,6 +4880,180 @@
     </div>
   {/if}
 
+  {#if exportOpen}
+    <div class="modal-backdrop">
+      <div class="modal export-modal" role="dialog" aria-modal="true" aria-label="Export" tabindex="-1">
+        <header class="modal-head">
+          <div>
+            <h2>Export</h2>
+            <p>Choose a range and output format.</p>
+          </div>
+          <button class="modal-close" title="Close" onclick={() => (exportOpen = false)}>×</button>
+        </header>
+        <div class="modal-body">
+          <section class="export-section">
+            <h3>Range</h3>
+            <div class="export-choice-grid ranges">
+              <button
+                class="export-choice"
+                class:selected={exportScope === 'current'}
+                type="button"
+                onclick={() => (exportScope = 'current')}
+              >
+                <strong>Current record</strong>
+                <span>{dataset ? `Record ${dataRowIndex + 1} of ${dataset.rows.length}` : 'Current label'}</span>
+              </button>
+              <button
+                class="export-choice"
+                class:selected={exportScope === 'range'}
+                type="button"
+                onclick={selectExportRange}
+                disabled={!dataset || dataset.rows.length === 0}
+              >
+                <strong>Record range</strong>
+                <span>
+                  {dataset
+                    ? `Records ${normalizedExportRange().start}–${normalizedExportRange().end} of ${dataset.rows.length}`
+                    : 'Load data first'}
+                </span>
+              </button>
+              <button
+                class="export-choice"
+                class:selected={exportScope === 'all'}
+                type="button"
+                onclick={() => (exportScope = 'all')}
+                disabled={!dataset || dataset.rows.length === 0}
+              >
+                <strong>All records</strong>
+                <span>{dataset ? `${dataset.rows.length} records` : 'Load data first'}</span>
+              </button>
+            </div>
+            {#if exportScope === 'range' && dataset && dataset.rows.length > 0}
+              <div class="export-range-editor">
+                <label class="field">
+                  <span>From record</span>
+                  <input
+                    class="input"
+                    type="number"
+                    min="1"
+                    max={dataset.rows.length}
+                    bind:value={exportRangeStart}
+                  />
+                </label>
+                <span class="export-range-sep">→</span>
+                <label class="field">
+                  <span>To record</span>
+                  <input
+                    class="input"
+                    type="number"
+                    min="1"
+                    max={dataset.rows.length}
+                    bind:value={exportRangeEnd}
+                  />
+                </label>
+                <span class="export-range-summary">
+                  {Math.max(0, normalizedExportRange().end - normalizedExportRange().start + 1)} records
+                </span>
+              </div>
+            {/if}
+          </section>
+
+          <section class="export-section">
+            <h3>Format</h3>
+            <div class="export-choice-grid formats">
+              {#each [
+                { id: 'pdf', label: 'PDF', detail: 'vector document' },
+                { id: 'svg', label: 'SVG', detail: 'vector image' },
+                { id: 'png', label: 'PNG', detail: 'raster image' },
+                { id: 'jpeg', label: 'JPEG', detail: 'raster image' },
+              ] as item (item.id)}
+                <button
+                  class="export-choice"
+                  class:selected={exportFormat === item.id}
+                  type="button"
+                  onclick={() => (exportFormat = item.id as 'png' | 'jpeg' | 'svg' | 'pdf')}
+                >
+                  <strong>{item.label}</strong>
+                  <span>{item.detail}</span>
+                </button>
+              {/each}
+            </div>
+            <p class="print-hint">
+              {exportScope === 'all'
+                ? exportFormat === 'pdf'
+                  ? 'One multi-page PDF.'
+                  : 'A ZIP archive with one file per record. The default name includes the range and format, e.g. label-all-svg.zip.'
+                : exportScope === 'range'
+                  ? exportFormat === 'pdf'
+                    ? `One multi-page PDF for records ${normalizedExportRange().start}–${normalizedExportRange().end}.`
+                    : `A ZIP archive with one file per record. The default name includes the range and format, e.g. label-${normalizedExportRange().start}-${normalizedExportRange().end}-${exportFormat}.zip.`
+                  : 'One file for the current record.'}
+            </p>
+          </section>
+          {#if exportError}<p class="print-error">{exportError}</p>{/if}
+        </div>
+        <footer class="modal-foot">
+          <button class="btn" onclick={() => (exportOpen = false)}>Cancel</button>
+          <button class="btn primary" onclick={runExport} disabled={exportBusy}>
+            {exportBusy ? 'Exporting…' : 'Export'}
+          </button>
+        </footer>
+      </div>
+    </div>
+  {/if}
+
+  {#if templateLibraryOpen}
+    <div class="modal-backdrop">
+      <div class="modal template-library-modal" role="dialog" aria-modal="true" aria-label="Template library" tabindex="-1">
+        <header class="modal-head">
+          <div>
+            <h2>Templates</h2>
+            <p>Open a saved <code>.sld</code> template by name or ID.</p>
+          </div>
+          <button class="modal-close" title="Close" onclick={() => (templateLibraryOpen = false)}>×</button>
+        </header>
+        <div class="modal-body">
+          <div class="template-library-toolbar">
+            <input class="input" bind:value={templateSearch} placeholder="Search templates by name, ID or path…" />
+            <button class="btn" onclick={chooseTemplateFolder}>Change folder</button>
+            <button class="btn" onclick={refreshTemplateLibrary} disabled={templateLibraryBusy}>Refresh</button>
+          </div>
+          <p class="print-hint template-folder">{templateFolder || 'No template folder configured'}</p>
+          {#if templateLibraryError}<p class="print-error">{templateLibraryError}</p>{/if}
+          {#if templateLibraryBusy}
+            <p class="print-hint">Scanning templates…</p>
+          {:else if filteredTemplates.length === 0}
+            <p class="print-hint">No .sld templates found. Use Change folder or save a template into this folder.</p>
+          {:else}
+            <div class="template-grid">
+              {#each filteredTemplates as item (item.path)}
+                <button class="template-card" type="button" title={item.path} onclick={() => openLibraryTemplate(item)}>
+                  <div class="template-thumb">
+                    {#if item.thumbnail}
+                      <img src={item.thumbnail} alt={item.name} />
+                    {:else}
+                      <Grid3X3 size={34} />
+                    {/if}
+                  </div>
+                  <div class="template-card-body">
+                    <strong>{item.name}</strong>
+                    <code>{item.id || 'no id'}</code>
+                    <span>{item.widthMm.toFixed(1)} × {item.heightMm.toFixed(1)} mm · {item.dpi} dpi</span>
+                    {#if item.error}<span class="template-error">{item.error}</span>{/if}
+                  </div>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+        <footer class="modal-foot">
+          <button class="btn" onclick={refreshTemplateLibrary}>Refresh</button>
+          <button class="btn primary" onclick={() => (templateLibraryOpen = false)}>Close</button>
+        </footer>
+      </div>
+    </div>
+  {/if}
+
   {#if settingsOpen}
     <div class="modal-backdrop">
       <div class="modal settings-modal" role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1">
@@ -4512,6 +5076,20 @@
               </select>
             </label>
             <p class="print-hint">Preselected when you open the print dialog. Per-printer networking lives in Printers.</p>
+          </section>
+
+          <section class="settings-section">
+            <h3>Template library</h3>
+            <div class="settings-row">
+              <span>Folder</span>
+              <code>{templateFolder || 'not set'}</code>
+              <button class="btn" onclick={chooseTemplateFolder}>Change</button>
+            </div>
+            <div class="data-toolbar">
+              <button class="btn" onclick={() => { settingsOpen = false; void openTemplateLibrary() }}>Open template manager</button>
+              <button class="btn" onclick={refreshTemplateLibrary}>Refresh thumbnails</button>
+            </div>
+            <p class="print-hint">The manager scans this folder for <code>.sld</code> files and caches thumbnails under the SLD config folder.</p>
           </section>
 
           <section class="settings-section">
@@ -4651,6 +5229,10 @@
         <div class="modal-body">
           <div class="printer-grid">
             <div class="printer-list">
+              <div class="printer-list-toolbar">
+                <strong>Printers</strong>
+                <button class="btn" type="button" onclick={addPrinterDraft}>+ New printer</button>
+              </div>
               {#each printers as printer (printer.id)}
                 <button
                   class="printer-row"
@@ -4660,9 +5242,10 @@
                   <span class="printer-name">
                     {printer.name}
                     {#if printer.id === defaultPrinterId}<em>default</em>{/if}
+                    {#if !printer.builtIn}<em>custom</em>{/if}
                   </span>
                   <span class="printer-meta"
-                    >{printer.protocol.toUpperCase()} · {printer.mode} · {printer.widthMm}×{printer.heightMm}mm · {printer.address}</span
+                    >{printerLanguage(printer).toUpperCase()} · {printer.widthMm}×{printer.heightMm}mm · {printer.address}</span
                   >
                 </button>
               {/each}
@@ -4725,16 +5308,17 @@
                 </div>
                 <div class="field-row">
                   <label class="field">
-                    <span>Mode</span>
+                    <span>Language</span>
                     <select
                       class="select"
-                      value={printerDraft.mode}
+                      value={printerLanguage(printerDraft)}
                       onchange={(e) => {
-                        if (printerDraft) printerDraft.mode = e.currentTarget.value as 'native' | 'raster'
+                        if (printerDraft) setPrinterLanguage(printerDraft, e.currentTarget.value)
                       }}
                     >
-                      <option value="native">Native (ZPL/TSPL)</option>
-                      <option value="raster">Raster (exact preview)</option>
+                      <option value="zpl">ZPL native</option>
+                      <option value="tspl">TSPL native</option>
+                      <option value="raster">Raster fallback (ZPL)</option>
                     </select>
                   </label>
                   <label class="field">
@@ -4849,7 +5433,7 @@
                 </p>
 
                 <div class="print-summary">
-                  <span>{printerDraft.protocol.toUpperCase()}</span>
+                  <span>{printerLanguage(printerDraft).toUpperCase()}</span>
                   <span>{printerDraft.dpi} dpi</span>
                   <span>{printerDraft.widthMm} × {printerDraft.heightMm} mm</span>
                 </div>
@@ -4859,7 +5443,11 @@
                     {printerSettingsBusy ? 'Working…' : 'Save'}
                   </button>
                   <button class="btn" onclick={testPrinterDraft} disabled={printerSettingsBusy}>Test connection</button>
-                  <button class="btn" onclick={resetPrinterDraft} disabled={printerSettingsBusy}>Reset defaults</button>
+                  {#if printerDraft.builtIn}
+                    <button class="btn" onclick={resetPrinterDraft} disabled={printerSettingsBusy}>Reset defaults</button>
+                  {:else}
+                    <button class="btn danger" onclick={deletePrinterDraft} disabled={printerSettingsBusy}>Delete</button>
+                  {/if}
                   <button
                     class="btn"
                     onclick={() => printerDraft && makeDefaultPrinter(printerDraft.id)}
@@ -4976,9 +5564,19 @@
                   </label>
                   <label class="field">
                     <span>Query override (optional)</span>
-                    <textarea class="textarea" rows="3" bind:value={editingConnector.query}></textarea>
+                    <textarea class="textarea" rows="3" bind:value={editingConnector.query} placeholder={'SELECT ... WHERE updated_at > {{watermark}}'}></textarea>
                   </label>
-                  <p class="print-hint">First run prints all current rows. Later runs print only unseen rows.</p>
+                  <div class="field-row">
+                    <label class="field">
+                      <span>Watermark column</span>
+                      <input class="input" bind:value={editingConnector.watermarkColumn} placeholder="updated_at" />
+                    </label>
+                    <label class="field">
+                      <span>Last watermark</span>
+                      <input class="input" bind:value={editingConnector.watermark} placeholder="2026-12-07T00:00:00Z" />
+                    </label>
+                  </div>
+                  <p class="print-hint">Use <code>&#123;&#123;watermark&#125;&#125;</code> in the query. First run prints all current rows; later runs use the watermark and unseen-row hash.</p>
                 {/if}
 
                 {#if connectorError}<p class="print-error">{connectorError}</p>{/if}
@@ -5484,49 +6082,6 @@
     background: var(--border-default);
     margin: 0 4px;
   }
-  .tb-menu-wrap {
-    position: relative;
-  }
-  .tb-menu-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 39;
-  }
-  .tb-menu {
-    position: fixed;
-    z-index: 40;
-    display: flex;
-    flex-direction: column;
-    min-width: 190px;
-    padding: 4px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-lg);
-    background: var(--bg-panel);
-    box-shadow: var(--shadow-md);
-  }
-  .tb-menu button {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    height: 30px;
-    padding: 0 9px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-primary);
-    font-size: 11.5px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .tb-menu button:hover {
-    background: var(--bg-hover);
-  }
-  .tb-menu button span {
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-size: 10px;
-  }
   .tb-spacer {
     flex: 1;
   }
@@ -5998,6 +6553,31 @@
   .status-item {
     white-space: nowrap;
   }
+  .record-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .status-nav {
+    width: 18px;
+    height: 16px;
+    padding: 0;
+    border: 1px solid var(--border-default);
+    border-radius: 3px;
+    background: var(--bg-panel);
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .status-nav:hover:not(:disabled) {
+    color: var(--accent-base);
+    border-color: var(--accent-base);
+  }
+  .status-nav:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
   .status-sep {
     width: 1px;
     height: 12px;
@@ -6196,10 +6776,34 @@
     border-collapse: collapse;
     background: #fff;
   }
-  .table-editor-grid td {
+  .table-editor-grid td,
+  .table-editor-grid th {
     padding: 3px;
     border: 1px solid var(--border-default);
     vertical-align: top;
+  }
+  .table-editor-grid th {
+    background: var(--bg-subtle);
+    text-align: center;
+    vertical-align: middle;
+  }
+  .table-editor-grid th.size-head {
+    color: var(--text-muted);
+    font-size: 9px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  .table-editor-grid .grid-size {
+    width: 52px;
+    text-align: center;
+  }
+  .tb-align-group {
+    display: inline-flex;
+    gap: 2px;
+  }
+  .tb-align-group .tb-btn {
+    width: 24px;
+    height: 24px;
   }
   .table-editor-grid td.header {
     background: #eef2f7;
@@ -6315,6 +6919,25 @@
   .duplicate-warning p {
     margin: 3px 0 0;
     color: var(--text-secondary);
+  }
+
+  .id-copy {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .id-copy code {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 6px 8px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    background: var(--bg-inset);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 11px;
   }
 
   /* Document information */
@@ -6467,6 +7090,16 @@
     color: var(--text-primary);
     font-size: 12px;
     line-height: 1.55;
+  }
+  .help-zoom {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: auto;
+  }
+  .help-zoom .btn {
+    min-width: 34px;
+    padding: 0 8px;
   }
   .help-markdown :global(h1) {
     margin: 0 0 10px;
@@ -6625,6 +7258,19 @@
     display: flex;
     flex-direction: column;
     gap: 5px;
+  }
+  .printer-list-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 2px;
+  }
+  .printer-list-toolbar strong {
+    font-size: 11px;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
   }
   .printer-row {
     display: flex;
@@ -7070,5 +7716,171 @@
     color: var(--text-muted);
     font-size: 16px;
     cursor: pointer;
+  }
+
+  .modal.template-library-modal {
+    width: min(1120px, calc(100vw - 64px));
+    max-height: calc(100vh - 64px);
+  }
+  .template-library-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .template-library-toolbar .input {
+    flex: 1;
+  }
+  .template-folder {
+    word-break: break-all;
+  }
+  .template-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 14px;
+    max-height: 58vh;
+    overflow: auto;
+    padding: 4px;
+  }
+  .template-card {
+    display: flex;
+    flex-direction: column;
+    text-align: left;
+    padding: 0;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    background: var(--bg-panel);
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .template-card:hover {
+    border-color: var(--accent-base);
+    box-shadow: var(--shadow-md);
+  }
+  .template-thumb {
+    height: 180px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #f1f5f9;
+    border-bottom: 1px solid var(--border-default);
+    color: var(--text-muted);
+  }
+  .template-thumb img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+  .template-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px 10px 10px;
+  }
+  .template-card-body strong {
+    font-size: 12px;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .template-card-body code {
+    font-size: 10px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .template-card-body span {
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+  .template-error {
+    color: var(--danger-base) !important;
+  }
+
+  .modal.export-modal {
+    width: min(680px, calc(100vw - 48px));
+  }
+  .export-section {
+    margin-bottom: 16px;
+  }
+  .export-section h3 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .export-choice-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .export-choice-grid.ranges {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .export-choice-grid.formats {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .export-choice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-panel);
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+  }
+  .export-choice:hover:not(:disabled) {
+    border-color: var(--accent-base);
+  }
+  .export-choice.selected {
+    border-color: var(--accent-base);
+    background: var(--accent-soft);
+  }
+  .export-choice:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .export-choice strong {
+    font-size: 12px;
+  }
+  .export-choice span {
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+  .export-range-editor {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    margin-top: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-subtle, var(--bg-panel));
+  }
+  .export-range-editor .field {
+    flex: 0 0 120px;
+  }
+  .export-range-sep {
+    padding-bottom: 8px;
+    color: var(--text-muted);
+  }
+  .export-range-summary {
+    margin-left: auto;
+    padding-bottom: 8px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .status-nav.edge {
+    width: 24px;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: -0.5px;
   }
 </style>

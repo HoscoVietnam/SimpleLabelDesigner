@@ -1,10 +1,11 @@
-# SLD 1.0.0
+# SLD 1.1.0
 
-**Release date:** 2026-12-05
+**Release date:** 2026-12-08
 
 SLD is an open-source label designer and print workstation for Windows and
-Linux. This release provides the first public Windows installers and Linux
-AppImage.
+Linux. Version 1.1.0 adds a template library, new barcode symbologies, export
+ranges, a headless Windows service and tray, CLI/API improvements and a single
+Windows installer with a per-user/all-users choice.
 
 - Source: <https://github.com/withcoresystem/SimpleLabelDesigner>
 - License: GPL-3.0-or-later
@@ -15,116 +16,138 @@ AppImage.
 
 | Platform | File | Size | SHA-256 |
 |---|---|---:|---|
-| Windows x64, per-user | `SLD-1.0.0-win-x64-user-setup.exe` | 20,772,752 B | `1a7b491ef00a8790ffc6190477755023f5320bfb2624ca7c6f9b7eb6805c2a56` |
-| Windows x64, machine | `SLD-1.0.0-win-x64-machine-setup.exe` | 20,764,670 B | `b6ae4ba7693b5c841d345a46c6f518fbc5fc782e7f6e6cfcd14c38a520d45668` |
-| Linux x86_64 | `SLD-x86_64.AppImage` | 105,576,952 B | `2dbaf5f31951429f3f4e998b3d683e62562e85f853ad7f80a880a1864058a8b4` |
+| Windows x64 | `SLD-1.1.0-win-x64-setup.exe` | 45,012,803 B | `b18d97d6778b2f2c310e1586b8f00dbef305e5fd3eab8dad46d792f826d2c96f` |
+| Linux x86_64 | `SLD-1.1.0-linux-x64.AppImage` | 108,300,792 B | `8775f19620ad28cf5e48e16d4791214261f758d255f87736320c926e34740895` |
 
 Direct download links:
 
-- <https://github.com/withcoresystem/SimpleLabelDesigner/releases/download/v1.0.0/SLD-1.0.0-win-x64-user-setup.exe>
-- <https://github.com/withcoresystem/SimpleLabelDesigner/releases/download/v1.0.0/SLD-1.0.0-win-x64-machine-setup.exe>
-- <https://github.com/withcoresystem/SimpleLabelDesigner/releases/download/v1.0.0/SLD-x86_64.AppImage>
-- <https://github.com/withcoresystem/SimpleLabelDesigner/releases/download/v1.0.0/SHA256SUMS>
+- <https://github.com/withcoresystem/SimpleLabelDesigner/releases/download/v1.1.0/SLD-1.1.0-win-x64-setup.exe>
+- <https://github.com/withcoresystem/SimpleLabelDesigner/releases/download/v1.1.0/SLD-1.1.0-linux-x64.AppImage>
+- <https://github.com/withcoresystem/SimpleLabelDesigner/releases/download/v1.1.0/SHA256SUMS>
 
-## Windows
+## Highlights
 
-Requirements:
+### Design and templates
 
-- Windows 10 22H2 x64 or Windows 11 x64
-- Microsoft Edge WebView2 Runtime; the installer installs it if missing
-- Windows 10 S Mode, 32-bit Windows and native ARM64 are not supported
+- Template library with thumbnails, search, stable IDs and a configurable
+  folder shared by the GUI, CLI and Windows service.
+- Template metadata, tags and Document information improvements.
+- Table editor: quick alignment, column/row sizing and Fit rows.
+- Canvas Select/Hand tools; middle-button drag pans in any tool.
+- Layer/group, undo/redo, autosave and crash recovery remain available.
 
-Choose one installer:
+### Barcodes
 
-- **`user`** — per-user install, no administrator rights required.
-  Installs to `%LOCALAPPDATA%\Programs\Simple Label Designer` and registers
-  shortcuts plus the `.sld` association for the current user. Recommended for
-  normal desktop use.
-- **`machine`** — all-users install, requires administrator/UAC.
-  Installs to `%ProgramFiles%\CORESYSTEM VN\Simple Label Designer` and creates
-  all-users shortcuts and the `.sld` association.
+- New: UPC-E, GS1-128, GS1 DataBar and GS1 DataBar Limited.
+- Code 39 is encoded without the optional checksum, so scanners return the
+  exact data entered.
+- Codabar normalises uppercase and adds missing A–D start/stop characters.
+- GS1 DataBar validation uses the bound record value.
+- Help documents common scanner settings such as check-digit transmission,
+  UPC-E expansion, UPC-A as EAN-13 and symbology identifiers.
 
-Both installers are silent-capable (`/S`) and can be removed through
-**Settings → Apps → Installed apps**.
+### Export
 
-Uninstalling removes the application, shortcuts and `.sld` association but keeps
-user templates and the local database in `%APPDATA%\SLD`.
+- Export **current record**, a **record range** (for example 1–10) or **all
+  records**.
+- PNG, SVG, JPEG and vector PDF output.
+- Batch SVG/PNG/JPEG is saved as a ZIP whose default name includes the range and
+  format, for example `shipping-label-4x6-all-svg.zip` or
+  `shipping-label-4x6-1-10-svg.zip`.
+- ZIP entries keep the original record numbers when exporting a range.
+
+### CLI, API, service and tray
+
+- CLI commands for print, export, validate, printers and templates.
+- Custom printer profiles with multiple printers, media sizes and native
+  ZPL/TSPL or raster fallback.
+- HTTP API single/batch print with idempotency keys.
+- Windows service `SLDService` for headless API/automation/SQL connectors.
+- System tray companion with service status and start/stop controls.
+- File-watch and SQL-poll automations with seen-row/watermark tracking.
+
+## Windows installation
+
+One installer handles both scopes. Setup starts without UAC (`asInvoker`).
+
+- **Only me** (default) — installs under
+  `%LOCALAPPDATA%\Programs\Simple Label Designer`, adds `bin` to the user PATH,
+  creates a current-user tray Startup shortcut and does not install the Windows
+  service. No administrator approval is required.
+- **All users** — Windows asks for administrator approval only after this option
+  is selected. Installs under `%ProgramFiles%\Simple Label Designer`, registers
+  `SLDService`, creates `%PROGRAMDATA%\SLD\shared\templates`, adds `bin` to the
+  machine PATH and creates an all-users tray Startup shortcut.
+
+A restart is recommended on the finish page so the tray/service startup entries
+take effect. Restart later is the default.
+
+Uninstalling removes the application, service, shortcuts, PATH entry and `.sld`
+association but keeps user templates and the database in `%APPDATA%\SLD`.
+
+### Upgrading from 1.0.0
+
+- The current-user install path is unchanged and can be upgraded directly.
+- The 1.0.0 machine installer used
+  `%ProgramFiles%\CORESYSTEM VN\Simple Label Designer`. The 1.1.0 machine
+  install path is `%ProgramFiles%\Simple Label Designer`. Uninstall 1.0.0
+  before installing 1.1.0 for all users.
+- `%APPDATA%\SLD` and shared templates are preserved.
+- If an existing machine installation is detected, choosing **Only me** is
+  blocked so the installer cannot partially overwrite it.
 
 ### Signature status
 
-- The per-user installer carries a **self-signed Authenticode test signature**
-  for `CN=CORESYSTEM VN`. It is **not publicly trusted**; Windows reports an
-  unknown publisher until the test root CA is deployed.
-- The machine installer is **unsigned**.
-- A public OV code-signing certificate is not available for this release.
-  Verify the SHA-256 digest above before running either installer.
+- The 1.1.0 Windows installer is **unsigned**.
+- Windows 11 Smart App Control may block unsigned builds; AppLocker/WDAC may
+  also apply on managed devices.
+- Verify the SHA-256 digest before running the installer.
 
 ## Linux
 
-The AppImage is built for x86_64 and bundles GTK3, WebKitGTK 4.0 and helper
+AppImage is built for x86_64 and bundles GTK3, WebKitGTK 4.0 and helper
 processes. The host does not need WebKit development packages. glibc 2.34+ is
 required.
 
 ```bash
-chmod +x SLD-x86_64.AppImage
-./SLD-x86_64.AppImage
+chmod +x SLD-1.1.0-linux-x64.AppImage
+./SLD-1.1.0-linux-x64.AppImage
 ```
 
 If FUSE is unavailable:
 
 ```bash
-./SLD-x86_64.AppImage --appimage-extract-and-run
+./SLD-1.1.0-linux-x64.AppImage --appimage-extract-and-run
 ```
 
 The AppImage uses XWayland by default because native Wayland can offset pointer
 hits on the canvas. To test native Wayland:
 
 ```bash
-SLD_USE_WAYLAND=1 ./SLD-x86_64.AppImage
+SLD_USE_WAYLAND=1 ./SLD-1.1.0-linux-x64.AppImage
 ```
 
 Example templates and data are bundled under `examples/` inside the AppImage and
 are also available in the source tree at `src/examples/`.
 
-## What is included
+## Validation summary
 
-- WYSIWYG label designer with objects, rich text, images, tables, shapes, lines,
-  barcodes and QR codes.
-- 203/300 dpi output, Unicode and Vietnamese text, embedded Noto Sans plus
-  system fonts.
-- A4/A5/A6/A7/Letter, 4×6, 2×3…6×8 and custom label stock.
-- Data binding with `{{field}}` in text, rich text, barcodes and table cells.
-- CSV/TSV/JSON/XLSX import; read-only SQLite and SQL Server queries.
-- TCP 9100, Windows spooler, Linux USB and file test output.
-- Batch printing, print history, duplicate-label warning and cancellation.
-- File-watch and SQL-poll automations.
-- Local Integration API, disabled by default, bearer-token protected.
-- ZPL/EPL/TSPL import and `.sld`, PNG, JPEG, PDF export.
-
-## Validation
-
-- Windows 10 22H2 x64 and Windows 11 x64: app startup, templates, preview, UI,
-  data import, SQL/TLS and print backend.
-- Per-user installer: install and uninstall exit code 0, shortcuts and `.sld`
-  association created and removed, `%APPDATA%\SLD` preserved.
-- Machine installer: tested on Windows 10 22H2 x64 on 2026-12-05. Install and
-  uninstall exit code 0, `%ProgramFiles%` install, all-users shortcuts, HKLM
-  uninstall entry and `.sld` association created and removed, `%APPDATA%\SLD`
-  preserved.
+- Windows 11 x64: current-user and all-users install/uninstall, service, tray,
+  API, SQL connector, restart and idempotency.
+- Windows 10 22H2 x64: app startup, templates, preview, UI, SQL/TLS and print
+  backend.
 - Linux AppImage: Fedora, AlmaLinux 9.9/10.3, openSUSE Leap and Debian 13.
 - 1000-label batch stress, throttled printer simulation, CSV/TSV/JSON/XLSX and
   SQLite/SQL Server data flows.
+- Service remains stable under API load; no duplicate SQL prints after restart.
 
 See `docs/validation.md` for details.
 
 ## Known limitations
 
-- The Windows print dialog UI path and physical printer calibration/media
-  sensors still need testing on real hardware.
-- Windows 11 Smart App Control may block unsigned builds; AppLocker/WDAC may
-  apply on managed devices.
-- Self-signed signing is for testing/domain trust only and is not a substitute
-  for a publicly trusted certificate.
+- Physical 600 dpi printer calibration, media sensors and physical scanner
+  testing for the newest symbologies still need real hardware.
+- Windows 11 Smart App Control may block unsigned builds.
 - SQL query results are capped at 1000 rows.
 - macOS is out of scope.
 
@@ -139,8 +162,7 @@ sha256sum -c SHA256SUMS
 Windows PowerShell:
 
 ```powershell
-Get-FileHash .\SLD-1.0.0-win-x64-user-setup.exe -Algorithm SHA256
-Get-FileHash .\SLD-1.0.0-win-x64-machine-setup.exe -Algorithm SHA256
+Get-FileHash .\SLD-1.1.0-win-x64-setup.exe -Algorithm SHA256
 ```
 
 ## License

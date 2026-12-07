@@ -119,7 +119,7 @@ func TestConnectors(t *testing.T) {
 		t.Fatalf("list = %#v", list)
 	}
 
-	if err := s.UpdateConnectorState(c.ID, "2026-01-01T00:00:00Z", "rows=3", `{"h":true}`); err != nil {
+	if err := s.UpdateConnectorState(c.ID, "2026-01-01T00:00:00Z", "rows=3", `{"h":true}`, ""); err != nil {
 		t.Fatalf("UpdateState: %v", err)
 	}
 	one, err := s.GetConnector(c.ID)
@@ -200,5 +200,56 @@ func TestDataSourceEncryptRoundTrip(t *testing.T) {
 	}
 	if !got.Encrypt {
 		t.Fatal("encrypt flag was not persisted")
+	}
+}
+
+func TestPrintJobIdempotency(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	job, duplicate, err := st.BeginPrintJob("key-1", "erp", "shipping", "zebra-zpl-203")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duplicate || job.ID == "" {
+		t.Fatalf("unexpected first job: %#v duplicate=%v", job, duplicate)
+	}
+	if err := st.FinishPrintJob(job.ID, "sent", 1234, ""); err != nil {
+		t.Fatal(err)
+	}
+	again, duplicate, err := st.BeginPrintJob("key-1", "erp", "shipping", "zebra-zpl-203")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !duplicate || again.ID != job.ID || again.Status != "sent" || again.Bytes != 1234 {
+		t.Fatalf("unexpected duplicate: %#v duplicate=%v", again, duplicate)
+	}
+
+	job2, duplicate, err := st.BeginPrintJob("", "cli", "shipping", "zebra-zpl-203")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duplicate || job2.ID == "" {
+		t.Fatalf("unexpected keyless job: %#v duplicate=%v", job2, duplicate)
+	}
+}
+
+func TestCodeSequence(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "seq.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if got, err := st.NextSequence("lot:L1", 100, 1); err != nil || got != 100 {
+		t.Fatalf("first = %d, %v", got, err)
+	}
+	if got, err := st.PeekSequence("lot:L1", 100, 1, 0); err != nil || got != 101 {
+		t.Fatalf("peek = %d, %v", got, err)
+	}
+	if got, err := st.NextSequence("lot:L1", 100, 1); err != nil || got != 101 {
+		t.Fatalf("second = %d, %v", got, err)
 	}
 }

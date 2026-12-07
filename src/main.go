@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -19,6 +22,11 @@ var assets embed.FS
 var appIcon []byte
 
 func main() {
+	if hasHeadlessArg(os.Args[1:]) {
+		runHeadless()
+		return
+	}
+
 	app := NewApp()
 	app.SetInitialFile(findSLDPath(os.Args[1:]))
 
@@ -57,4 +65,25 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+func hasHeadlessArg(args []string) bool {
+	for _, arg := range args {
+		if arg == "--headless" || arg == "--service" {
+			return true
+		}
+	}
+	return false
+}
+
+func runHeadless() {
+	app := NewApp()
+	if err := app.startHeadless(); err != nil {
+		log.Fatal(err)
+	}
+	defer app.shutdown(context.Background())
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	<-signals
 }
