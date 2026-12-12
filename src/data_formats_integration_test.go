@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/withcoresystem/sld/internal/store"
+	"github.com/withcoresystem/sld/pkg/formatdata"
 	"github.com/withcoresystem/sld/pkg/label"
 	"github.com/xuri/excelize/v2"
 )
@@ -286,4 +287,38 @@ func collectJobs(t *testing.T, jobs <-chan []byte, want int) [][]byte {
 		}
 	}
 	return out
+}
+
+func TestFileConnectorAppliesFormats(t *testing.T) {
+	tpl := dataFlowTemplate()
+	addr, jobs := startJobSink(t, 1)
+	a, db := newDataFlowApp(t, tpl)
+	defer db.Close()
+
+	drop := t.TempDir()
+	body := "Customer,OrderNo,Qty,Barcode\n  alpha  ,SO-1001,1234,BC-1001\n"
+	if err := os.WriteFile(filepath.Join(drop, "orders.csv"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	decimals := 0
+	c := store.Connector{
+		ID: "conn_formatted", Name: "formatted", Kind: "file", Enabled: true,
+		Template: tpl.Name, PrinterID: "zebra-zpl-203", Address: addr,
+		IntervalSeconds: 5, Path: drop,
+		Formats: map[string]formatdata.FieldFormat{
+			"Customer": {Type: "string", Trim: true, Case: "upper"},
+			"Qty":      {Type: "number", Decimals: &decimals, Thousands: true},
+		},
+	}
+	status, err := a.runFileConnector(&c)
+	if err != nil {
+		t.Fatalf("runFileConnector: %v", err)
+	}
+	if status != "files=1 records=1" {
+		t.Fatalf("status = %q", status)
+	}
+	payloads := collectJobs(t, jobs, 1)
+	if !bytes.Contains(payloads[0], []byte("ALPHA")) || !bytes.Contains(payloads[0], []byte("1,234")) {
+		t.Fatalf("formatted payload missing values: %q", payloads[0][:min(len(payloads[0]), 500)])
+	}
 }

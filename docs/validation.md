@@ -1,6 +1,6 @@
 # Validation summary
 
-This is a public summary of SLD 1.1.0 validation. Hostnames, internal addresses
+This is a public summary of SLD 1.2.0 validation. Hostnames, internal addresses
 and credentials are intentionally omitted. Detailed engineering logs remain in
 the private repository.
 
@@ -11,12 +11,42 @@ Validated areas:
 - Linux distribution compatibility and AppImage startup
 - Windows 10 22H2 x64 and Windows 11 x64
 - Windows single installer: current-user and all-users scopes
+- Accent color profiles and landscape defaults
+- Connector data formats before template binding
 - Template library, export ranges, barcodes and table rendering
 - CLI, HTTP API, SQL connector, idempotency and service restart
+- Headless service query, formatting and print output
 - 1000-label batch printing and throttled printer simulation
 - CSV, TSV, JSON, XLSX, SQLite and SQL Server data flows
 
-## Linux distribution matrix
+## 1.2.0 functional validation
+
+| Area | Result |
+|---|---|
+| Accent profiles: Teal, Ocean, Violet, Rose, Amber, Graphite | PASS |
+| Accent persists per workstation and applies to selection/rulers | PASS |
+| New blank document: 150 × 100 mm landscape | PASS |
+| Existing templates keep saved orientation | PASS |
+| Connector formats: string trim/case/prefix/suffix | PASS |
+| Connector formats: number decimals/thousands/suffix | PASS |
+| Connector formats: date layout/timezone | PASS |
+| Connector formats: boolean labels | PASS |
+| Connector formats: regex replacement | PASS |
+| Connector formats: concatenated fields | PASS |
+| Formats stored in `connectors.formats_json` and survive reopen | PASS |
+| Raw values still drive seen-row filter and SQL watermark | PASS |
+| Native ZPL text is emitted for ASCII formatted values | PASS |
+| Windows 11 upgrade 1.1.0 → 1.2.0 and uninstall/reinstall | PASS |
+| Windows service, tray and GUI start after upgrade | PASS |
+| Integration API health, 401 without token, authorized print | PASS |
+| Headless service SQL query, formatting and print sink | PASS |
+| Go tests, `go vet`, frontend check and build | PASS |
+
+The 1.2.0 Windows installer is unsigned. Test machines had no Smart App Control
+interference; see the known limitations. Windows 10 22H2 x64 keeps the 1.1.0
+baseline because 1.2.0 does not change the print transport or data-source stack.
+
+## 1.1.0 Linux distribution matrix (compatibility baseline)
 
 | Distribution | Method | Result |
 |---|---|---|
@@ -26,9 +56,10 @@ Validated areas:
 | openSUSE Leap 16.1 | AppImage | PASS |
 | Debian GNU/Linux 13 | AppImage | PASS |
 
-The 1.1.0 AppImage (`SLD-1.1.0-linux-x64.AppImage`) was built on AlmaLinux 9.9
-and verified on Fedora. It bundles GTK3, WebKitGTK and helper processes; the
-host does not need WebKit development packages.
+The 1.1.0 AppImage (`SLD-1.1.0-linux-x64.AppImage`) remains the compatibility
+baseline. It bundles GTK3, WebKitGTK and helper processes; the host does not
+need WebKit development packages. The 1.2.0 AppImage was built and its
+Go/frontend test suites were run on AlmaLinux 9.9.
 
 ## 1.1.0 functional validation
 
@@ -138,7 +169,7 @@ on AlmaLinux.
 A Windows 10 22H2 x64 test also passed SQL/TLS (`encrypt=true`) and TCP ZPL
 printing through the production dataset/print code.
 
-## Data formats
+## File data formats
 
 | Format | Rows | Result |
 |---|---:|---|

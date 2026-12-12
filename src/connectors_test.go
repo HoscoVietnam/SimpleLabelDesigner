@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/withcoresystem/sld/internal/store"
+	"github.com/withcoresystem/sld/pkg/formatdata"
 )
 
 func TestConnectorHelpers(t *testing.T) {
@@ -48,5 +51,22 @@ func TestConnectorHelpers(t *testing.T) {
 	h2, _ := rowHash(map[string]any{"name": "A", "id": "1"})
 	if h1 == "" || h1 != h2 {
 		t.Fatalf("row hash not stable: %q vs %q", h1, h2)
+	}
+}
+
+func TestSaveConnectorRejectsBadFormats(t *testing.T) {
+	a := NewApp()
+	db, err := store.Open(filepath.Join(t.TempDir(), "connectors.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer db.Close()
+	a.store = db
+	_, err = a.SaveConnector(store.Connector{
+		Name: "bad format", Kind: "sql", PrinterID: "zebra-zpl-203",
+		Formats: map[string]formatdata.FieldFormat{"qty": {Type: "eval"}},
+	})
+	if err == nil {
+		t.Fatal("expected invalid format to be rejected")
 	}
 }

@@ -92,6 +92,7 @@
   import Inspector from './components/Inspector.svelte'
   import { api, isWails } from './lib/api'
   import { BARCODE_DEFS, DEFAULT_BARCODE_IDS } from './lib/barcodes'
+  import { DEFAULT_THEME, THEME_PROFILES, applyThemeProfile, themeProfile as themeProfileById } from './design/themes'
   import { deltaToRuns, normalizeColor, runsFromText, runsToDelta } from './lib/rich'
   import type {
     APIInfo,
@@ -102,6 +103,7 @@
     DocumentMetadata,
     DraftInfo,
     ElementType,
+    FieldFormat,
     ImageAsset,
     LabelElement,
     LayerGroup,
@@ -202,6 +204,8 @@
   let connectorBusy = $state(false)
   let connectorError = $state('')
   let editingConnector = $state<Connector | null>(null)
+  let connectorColumns = $state<string[]>([])
+  let connectorFormatBusy = $state(false)
   let selectedSourceId = $state('')
   let sourceName = $state('Local SLD')
   let printScope = $state<'current' | 'all'>('current')
@@ -263,6 +267,30 @@
   let showGrid = $state(true)
   let showSnap = $state(true)
   const BARCODE_SETTINGS_KEY = 'sld.enabledBarcodes'
+  const THEME_SETTINGS_KEY = 'sld.themeProfile'
+  function loadThemeProfile(): string {
+    try {
+      const raw = localStorage.getItem(THEME_SETTINGS_KEY)
+      if (raw && THEME_PROFILES.some((profile) => profile.id === raw)) return raw
+    } catch {
+      // localStorage can be unavailable in restricted webviews.
+    }
+    return DEFAULT_THEME
+  }
+  const initialTheme = loadThemeProfile()
+  let themeProfile = $state(initialTheme)
+  const themeLabel = $derived(themeProfileById(themeProfile).label)
+  if (typeof document !== 'undefined') applyThemeProfile(initialTheme)
+  function selectTheme(id: string) {
+    themeProfile = id
+    applyThemeProfile(id)
+    revision += 1
+    try {
+      localStorage.setItem(THEME_SETTINGS_KEY, id)
+    } catch {
+      // Keep the in-memory setting if localStorage is unavailable.
+    }
+  }
   const tableAlignGroups = [
     { kind: 'header', label: 'Header' },
     { kind: 'data', label: 'Data' },
@@ -488,8 +516,9 @@
       const next = normalizeTemplate(loaded)
       const def = profiles.find((p) => p.id === defaultPrinterId)
       if (next.name === 'Untitled' && next.elements.length === 0 && def?.widthMm && def?.heightMm) {
-        next.size.widthMm = def.widthMm
-        next.size.heightMm = def.heightMm
+        const landscape = (next.layout?.orientation ?? 'landscape') === 'landscape'
+        next.size.widthMm = landscape ? Math.max(def.widthMm, def.heightMm) : def.widthMm
+        next.size.heightMm = landscape ? Math.min(def.widthMm, def.heightMm) : def.heightMm
       }
       template = next
       status = isWails ? 'Ready' : 'Browser preview — Wails bindings unavailable'
@@ -527,7 +556,7 @@
     if (!t.layout) {
       t.layout = {
         media: 'label',
-        orientation: 'portrait',
+        orientation: (t.size?.widthMm ?? 0) >= (t.size?.heightMm ?? 0) ? 'landscape' : 'portrait',
         mediaWidthMm: 0,
         mediaHeightMm: 0,
         margin: { top: 0, right: 0, bottom: 0, left: 0 },
@@ -1401,7 +1430,70 @@
       lastStatus: '',
       watermarkColumn: '',
       watermark: '',
+      formats: {},
     }
+  }
+
+  function cloneConnector(c: Connector): Connector {
+    return { ...c, formats: JSON.parse(JSON.stringify(c.formats ?? {})) as Record<string, FieldFormat> }
+  }
+
+  function connectorFormat(column: string): FieldFormat {
+    return editingConnector?.formats?.[column] ?? {}
+  }
+
+  function updateConnectorFormat(column: string, patch: Partial<FieldFormat>) {
+    if (!editingConnector) return
+    const formats = { ...(editingConnector.formats ?? {}) }
+    const current = formats[column] ?? {}
+    const next: FieldFormat = { ...current, ...patch }
+    if (!next.type) {
+      delete formats[column]
+    } else {
+      formats[column] = next
+    }
+    editingConnector = { ...editingConnector, formats }
+  }
+
+  function setConnectorFormatType(column: string, type: string) {
+    if (!type) {
+      if (!editingConnector) return
+      const formats = { ...(editingConnector.formats ?? {}) }
+      delete formats[column]
+      editingConnector = { ...editingConnector, formats }
+      return
+    }
+    updateConnectorFormat(column, { type: type as FieldFormat['type'] })
+  }
+
+  async function loadConnectorColumns() {
+    if (!editingConnector || editingConnector.kind !== 'sql' || !editingConnector.sourceId) {
+      connectorError = 'Choose a saved SQL connection first'
+      return
+    }
+    connectorFormatBusy = true
+    connectorError = ''
+    try {
+      const query = (editingConnector.query || '').replace(/'?\{\{watermark\}\}'?/g, 'NULL')
+      const table = await api.QuerySavedSQLServer(editingConnector.sourceId, query)
+      connectorColumns = Array.from(new Set([...table.columns, ...Object.keys(editingConnector.formats ?? {})]))
+      status = `Loaded ${table.columns.length} columns for data formats`
+    } catch (err) {
+      connectorError = String(err)
+    } finally {
+      connectorFormatBusy = false
+    }
+  }
+
+  function setConnectorFormatDecimals(column: string, raw: string) {
+    const value = raw.trim()
+    updateConnectorFormat(column, { decimals: value === '' ? undefined : Math.max(0, Math.min(10, Number(value))) })
+  }
+
+  function setConnectorFormatFields(column: string, raw: string) {
+    updateConnectorFormat(column, {
+      fields: raw.split(',').map((value) => value.trim()).filter(Boolean),
+    })
   }
 
   async function refreshConnectors() {
@@ -1412,12 +1504,23 @@
     }
   }
 
+  function selectConnector(c: Connector) {
+    editingConnector = cloneConnector(c)
+    connectorColumns = Object.keys(c.formats ?? {})
+  }
+
+  function startNewConnector() {
+    editingConnector = newConnector()
+    connectorColumns = []
+  }
+
   async function openConnectors() {
     connectorsOpen = true
     connectorError = ''
     await refreshConnectors()
     if (!editingConnector) {
-      editingConnector = connectors.length ? { ...connectors[0] } : newConnector()
+      if (connectors.length) selectConnector(connectors[0])
+      else startNewConnector()
     }
   }
 
@@ -1440,7 +1543,7 @@
   async function deleteConnector(id: string) {
     try {
       await api.DeleteConnector(id)
-      if (editingConnector?.id === id) editingConnector = newConnector()
+      if (editingConnector?.id === id) startNewConnector()
       await refreshConnectors()
     } catch (err) {
       connectorError = String(err)
@@ -1597,8 +1700,9 @@
       const next = normalizeTemplate(await api.NewTemplate())
       const def = printers.find((p) => p.id === defaultPrinterId)
       if (def?.widthMm && def?.heightMm) {
-        next.size.widthMm = def.widthMm
-        next.size.heightMm = def.heightMm
+        const landscape = (next.layout?.orientation ?? 'landscape') === 'landscape'
+        next.size.widthMm = landscape ? Math.max(def.widthMm, def.heightMm) : def.widthMm
+        next.size.heightMm = landscape ? Math.min(def.widthMm, def.heightMm) : def.heightMm
       }
       template = next
       resetActiveDataset()
@@ -5079,6 +5183,24 @@
           </section>
 
           <section class="settings-section">
+            <h3>Appearance</h3>
+            <p class="print-hint">Choose an accent color for the interface. The setting is saved on this workstation.</p>
+            <div class="theme-grid">
+              {#each THEME_PROFILES as profile (profile.id)}
+                <button
+                  type="button"
+                  class="theme-choice"
+                  class:active={themeProfile === profile.id}
+                  onclick={() => selectTheme(profile.id)}
+                >
+                  <span class="theme-swatch" style={`background:${profile.accent}`}></span>
+                  <span>{profile.label}</span>
+                </button>
+              {/each}
+            </div>
+          </section>
+
+          <section class="settings-section">
             <h3>Template library</h3>
             <div class="settings-row">
               <span>Folder</span>
@@ -5205,7 +5327,7 @@
             <div class="settings-row"><span>Copyright</span><span>{appInfo?.copyright ?? 'Copyright © 2026 CORESYSTEM VN'}</span></div>
             <div class="settings-row"><span>Platform</span><strong>{appInfo?.platform ?? '—'}</strong></div>
             <div class="settings-row"><span>Language</span><strong>English</strong></div>
-            <div class="settings-row"><span>Theme</span><strong>Light</strong></div>
+            <div class="settings-row"><span>Theme</span><strong>Light · {themeLabel}</strong></div>
           </section>
         </div>
         <footer class="modal-foot">
@@ -5490,7 +5612,7 @@
               <div class="sql-title"><Workflow size={14} /> Saved automations</div>
               {#each connectors as connector (connector.id)}
                 <div class="connector-row" class:selected={editingConnector?.id === connector.id}>
-                  <button class="connector-main" onclick={() => (editingConnector = { ...connector })}>
+                  <button class="connector-main" onclick={() => selectConnector(connector)}>
                     <strong>{connector.name}</strong>
                     <span>{connector.kind.toUpperCase()} · {connector.enabled ? 'enabled' : 'paused'} · {connector.lastStatus || 'never run'}</span>
                   </button>
@@ -5505,7 +5627,7 @@
                   </button>
                 </div>
               {/each}
-              <button class="btn" onclick={() => (editingConnector = newConnector())}>New automation</button>
+              <button class="btn" onclick={startNewConnector}>New automation</button>
             </div>
 
             {#if editingConnector}
@@ -5577,6 +5699,181 @@
                     </label>
                   </div>
                   <p class="print-hint">Use <code>&#123;&#123;watermark&#125;&#125;</code> in the query. First run prints all current rows; later runs use the watermark and unseen-row hash.</p>
+
+                  <div class="format-panel">
+                    <div class="spread">
+                      <div class="sql-title">Data formats</div>
+                      <span class="dataset-meta">{connectorColumns.length ? `${connectorColumns.length} columns` : 'Load columns to configure'}</span>
+                    </div>
+                    <div class="data-toolbar">
+                      <button class="btn" onclick={loadConnectorColumns} disabled={connectorFormatBusy || !editingConnector.sourceId}>
+                        {connectorFormatBusy ? 'Loading…' : 'Load columns'}
+                      </button>
+                    </div>
+                    <p class="print-hint">
+                      Optional. Formats run before template binding; raw values are still used for
+                      deduplication. Use <code>concat</code> to build a token from other columns.
+                    </p>
+                    {#if connectorColumns.length}
+                      {#each connectorColumns as column (column)}
+                        {@const format = connectorFormat(column)}
+                        <div class="format-row">
+                          <div class="format-row-head">
+                            <code>{column}</code>
+                            <select
+                              class="select"
+                              value={format.type ?? ''}
+                              onchange={(e) => setConnectorFormatType(column, e.currentTarget.value)}
+                            >
+                              <option value="">No format</option>
+                              <option value="string">Text</option>
+                              <option value="number">Number</option>
+                              <option value="date">Date / time</option>
+                              <option value="boolean">Boolean</option>
+                              <option value="concat">Concatenate</option>
+                            </select>
+                          </div>
+
+                          {#if format.type === 'string'}
+                            <div class="format-options">
+                              <label class="field checkbox-field">
+                                <input type="checkbox" checked={format.trim ?? false} onchange={(e) => updateConnectorFormat(column, { trim: e.currentTarget.checked })} />
+                                <span>Trim spaces</span>
+                              </label>
+                              <label class="field">
+                                <span>Case</span>
+                                <select class="select" value={format.case ?? ''} onchange={(e) => updateConnectorFormat(column, { case: e.currentTarget.value as FieldFormat['case'] })}>
+                                  <option value="">Keep</option>
+                                  <option value="upper">UPPER</option>
+                                  <option value="lower">lower</option>
+                                  <option value="title">Title Case</option>
+                                </select>
+                              </label>
+                              <label class="field">
+                                <span>Max length</span>
+                                <input class="input" type="number" min="0" max="4096" value={format.maxLength ?? ''} oninput={(e) => updateConnectorFormat(column, { maxLength: e.currentTarget.value ? Number(e.currentTarget.value) : undefined })} />
+                              </label>
+                              <label class="field">
+                                <span>Prefix</span>
+                                <input class="input" value={format.prefix ?? ''} oninput={(e) => updateConnectorFormat(column, { prefix: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Suffix</span>
+                                <input class="input" value={format.suffix ?? ''} oninput={(e) => updateConnectorFormat(column, { suffix: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Default for empty</span>
+                                <input class="input" value={format.default ?? ''} oninput={(e) => updateConnectorFormat(column, { default: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Regex pattern</span>
+                                <input class="input" value={format.pattern ?? ''} placeholder="[^A-Z0-9-]" oninput={(e) => updateConnectorFormat(column, { pattern: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Replacement</span>
+                                <input class="input" value={format.replacement ?? ''} oninput={(e) => updateConnectorFormat(column, { replacement: e.currentTarget.value })} />
+                              </label>
+                            </div>
+                          {:else if format.type === 'number'}
+                            <div class="format-options">
+                              <label class="field">
+                                <span>Decimals (blank = auto)</span>
+                                <input class="input" type="number" min="0" max="10" value={format.decimals ?? ''} oninput={(e) => setConnectorFormatDecimals(column, e.currentTarget.value)} />
+                              </label>
+                              <label class="field checkbox-field">
+                                <input type="checkbox" checked={format.thousands ?? false} onchange={(e) => updateConnectorFormat(column, { thousands: e.currentTarget.checked })} />
+                                <span>Thousands separator</span>
+                              </label>
+                              <label class="field">
+                                <span>Decimal separator</span>
+                                <select class="select" value={format.decimalSeparator ?? ''} onchange={(e) => updateConnectorFormat(column, { decimalSeparator: e.currentTarget.value })}>
+                                  <option value="">Default</option>
+                                  <option value=".">Dot (.)</option>
+                                  <option value=",">Comma (,)</option>
+                                </select>
+                              </label>
+                              <label class="field">
+                                <span>Prefix</span>
+                                <input class="input" value={format.prefix ?? ''} oninput={(e) => updateConnectorFormat(column, { prefix: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Suffix</span>
+                                <input class="input" value={format.suffix ?? ''} oninput={(e) => updateConnectorFormat(column, { suffix: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Default for empty</span>
+                                <input class="input" value={format.default ?? ''} oninput={(e) => updateConnectorFormat(column, { default: e.currentTarget.value })} />
+                              </label>
+                            </div>
+                          {:else if format.type === 'date'}
+                            <div class="format-options">
+                              <label class="field">
+                                <span>Input format</span>
+                                <select class="select" value={format.dateInput ?? 'iso'} onchange={(e) => updateConnectorFormat(column, { dateInput: e.currentTarget.value })}>
+                                  <option value="iso">ISO / RFC3339</option>
+                                  <option value="date">Date (YYYY-MM-DD)</option>
+                                  <option value="datetime">Datetime (YYYY-MM-DD HH:mm:ss)</option>
+                                  <option value="unix">Unix seconds</option>
+                                </select>
+                              </label>
+                              <label class="field">
+                                <span>Output layout</span>
+                                <input class="input" value={format.dateFormat ?? ''} placeholder="02/01/2006" oninput={(e) => updateConnectorFormat(column, { dateFormat: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Timezone</span>
+                                <input class="input" value={format.timezone ?? ''} placeholder="Asia/Ho_Chi_Minh" oninput={(e) => updateConnectorFormat(column, { timezone: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Prefix</span>
+                                <input class="input" value={format.prefix ?? ''} oninput={(e) => updateConnectorFormat(column, { prefix: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Suffix</span>
+                                <input class="input" value={format.suffix ?? ''} oninput={(e) => updateConnectorFormat(column, { suffix: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Default for empty</span>
+                                <input class="input" value={format.default ?? ''} oninput={(e) => updateConnectorFormat(column, { default: e.currentTarget.value })} />
+                              </label>
+                            </div>
+                          {:else if format.type === 'boolean'}
+                            <div class="format-options">
+                              <label class="field">
+                                <span>True label</span>
+                                <input class="input" value={format.trueLabel ?? ''} placeholder="Yes" oninput={(e) => updateConnectorFormat(column, { trueLabel: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>False label</span>
+                                <input class="input" value={format.falseLabel ?? ''} placeholder="No" oninput={(e) => updateConnectorFormat(column, { falseLabel: e.currentTarget.value })} />
+                              </label>
+                            </div>
+                          {:else if format.type === 'concat'}
+                            <div class="format-options">
+                              <label class="field">
+                                <span>Fields (comma separated)</span>
+                                <input class="input" value={(format.fields ?? []).join(', ')} placeholder="lot, sku" oninput={(e) => setConnectorFormatFields(column, e.currentTarget.value)} />
+                              </label>
+                              <label class="field">
+                                <span>Separator</span>
+                                <input class="input" value={format.separator ?? ''} placeholder="-" oninput={(e) => updateConnectorFormat(column, { separator: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Prefix</span>
+                                <input class="input" value={format.prefix ?? ''} oninput={(e) => updateConnectorFormat(column, { prefix: e.currentTarget.value })} />
+                              </label>
+                              <label class="field">
+                                <span>Suffix</span>
+                                <input class="input" value={format.suffix ?? ''} oninput={(e) => updateConnectorFormat(column, { suffix: e.currentTarget.value })} />
+                              </label>
+                            </div>
+                          {/if}
+                        </div>
+                      {/each}
+                    {:else}
+                      <p class="print-hint">Load columns to choose fields. You can also keep formats from a previous column set.</p>
+                    {/if}
+                  </div>
                 {/if}
 
                 {#if connectorError}<p class="print-error">{connectorError}</p>{/if}
@@ -6735,6 +7032,57 @@
     border-radius: var(--radius-lg);
     background: var(--bg-app);
   }
+  .format-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-subtle);
+  }
+  .format-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-default);
+  }
+  .format-row:first-of-type {
+    padding-top: 0;
+    border-top: 0;
+  }
+  .format-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .format-row-head code {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .connector-form .format-row-head .select {
+    width: 150px;
+    flex: 0 0 auto;
+  }
+  .format-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .format-options .field {
+    margin: 0;
+  }
+  .format-options .checkbox-field {
+    align-self: end;
+  }
   .checkbox-field {
     flex-direction: row;
     align-items: center;
@@ -7212,6 +7560,43 @@
     color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: 10.5px;
+  }
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .theme-choice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-app);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .theme-choice:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
+  }
+  .theme-choice.active {
+    border-color: var(--accent-base);
+    background: var(--accent-soft);
+    color: var(--accent-base);
+    box-shadow: inset 0 0 0 1px var(--accent-base);
+  }
+  .theme-swatch {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    border-radius: 999px;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.65);
   }
   .barcode-settings-group {
     display: flex;

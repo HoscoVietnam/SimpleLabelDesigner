@@ -5,8 +5,10 @@ This help covers the basic workflow. Press **F1** at any time to reopen it.
 
 ## 1. Start a label
 
-- **New** creates a blank label. If the current document has unsaved changes,
-  SLD asks whether to save first.
+- **New** creates a blank 150 × 100 mm landscape label. If the current document
+  has unsaved changes, SLD asks whether to save first.
+- **Settings → Appearance** chooses an accent color profile: Teal, Ocean,
+  Violet, Rose, Amber or Graphite. The choice is saved on this workstation.
 - **Open** loads a `.sld` template.
 - **Save** updates the current document. If it was opened from a `.sld` file,
   the file is updated too.
@@ -176,6 +178,21 @@ ORDER BY UpdatedAt
 - Failed runs do not mark rows as seen; they are retried on the next interval.
 - Status `no new rows` means the poll ran correctly but there was nothing new.
 - Test with **Run now** and check the last status before enabling the schedule.
+
+### Connector data formats
+
+Use **Load columns** in a SQL poll, then choose a format per column. Formats run
+before values are bound to the template:
+
+- **Text** — trim, upper/lower/title case, prefix/suffix, max length, default
+  for empty values and regex replacement.
+- **Number** — decimals, thousands separator, decimal separator and prefix/suffix.
+- **Date / time** — ISO, date, datetime or Unix input; output layout and timezone.
+- **Boolean** — custom true/false labels such as `Yes` / `No`.
+- **Concatenate** — join other columns into a derived token.
+
+Raw values are still used for watermark and duplicate detection. Formats are
+optional; a connector without formats uses the original query values.
 
 ### Operations
 

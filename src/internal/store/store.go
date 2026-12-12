@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/withcoresystem/sld/pkg/formatdata"
 	"github.com/withcoresystem/sld/pkg/label"
 	_ "modernc.org/sqlite"
 )
@@ -93,6 +94,7 @@ func Open(path string) (*Store, error) {
 			seen             TEXT NOT NULL DEFAULT '',
 			watermark_column TEXT NOT NULL DEFAULT '',
 			watermark        TEXT NOT NULL DEFAULT '',
+			formats_json     TEXT NOT NULL DEFAULT '{}',
 			updated_at       TEXT NOT NULL
 		);
 		CREATE TABLE IF NOT EXISTS printer_settings (
@@ -171,6 +173,7 @@ func Open(path string) (*Store, error) {
 		`ALTER TABLE printer_settings ADD COLUMN media_type TEXT NOT NULL DEFAULT 'gap'`,
 		`ALTER TABLE connectors ADD COLUMN watermark_column TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE connectors ADD COLUMN watermark TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE connectors ADD COLUMN formats_json TEXT NOT NULL DEFAULT '{}'`,
 	} {
 		if _, err := db.Exec(stmt); err != nil &&
 			!strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
@@ -634,22 +637,23 @@ func (s *Store) DeleteDataSource(id string) error {
 
 // Connector is a saved file-watch or SQL-poll automation.
 type Connector struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Kind            string `json:"kind"` // file | sql
-	Enabled         bool   `json:"enabled"`
-	Template        string `json:"template"`
-	PrinterID       string `json:"printerId"`
-	Address         string `json:"address"`
-	IntervalSeconds int    `json:"intervalSeconds"`
-	Path            string `json:"path"`
-	SourceID        string `json:"sourceId"`
-	Query           string `json:"query"`
-	LastRun         string `json:"lastRun"`
-	LastStatus      string `json:"lastStatus"`
-	Seen            string `json:"-"`
-	WatermarkColumn string `json:"watermarkColumn"`
-	Watermark       string `json:"watermark"`
+	ID              string                            `json:"id"`
+	Name            string                            `json:"name"`
+	Kind            string                            `json:"kind"` // file | sql
+	Enabled         bool                              `json:"enabled"`
+	Template        string                            `json:"template"`
+	PrinterID       string                            `json:"printerId"`
+	Address         string                            `json:"address"`
+	IntervalSeconds int                               `json:"intervalSeconds"`
+	Path            string                            `json:"path"`
+	SourceID        string                            `json:"sourceId"`
+	Query           string                            `json:"query"`
+	LastRun         string                            `json:"lastRun"`
+	LastStatus      string                            `json:"lastStatus"`
+	Seen            string                            `json:"-"`
+	WatermarkColumn string                            `json:"watermarkColumn"`
+	Watermark       string                            `json:"watermark"`
+	Formats         map[string]formatdata.FieldFormat `json:"formats,omitempty"`
 }
 
 // ListConnectors returns saved connectors.
@@ -659,7 +663,8 @@ func (s *Store) ListConnectors() ([]Connector, error) {
 	}
 	rows, err := s.db.Query(`
 		SELECT id, name, kind, enabled, template_name, printer_id, address,
-		       interval_seconds, path, source_id, query, last_run, last_status, seen, watermark_column, watermark
+		       interval_seconds, path, source_id, query, last_run, last_status, seen,
+		       watermark_column, watermark, formats_json
 		FROM connectors ORDER BY name
 	`)
 	if err != nil {
@@ -670,12 +675,18 @@ func (s *Store) ListConnectors() ([]Connector, error) {
 	for rows.Next() {
 		var c Connector
 		var enabled int
+		var formatsJSON string
 		if err := rows.Scan(&c.ID, &c.Name, &c.Kind, &enabled, &c.Template, &c.PrinterID, &c.Address,
 			&c.IntervalSeconds, &c.Path, &c.SourceID, &c.Query, &c.LastRun, &c.LastStatus, &c.Seen,
-			&c.WatermarkColumn, &c.Watermark); err != nil {
+			&c.WatermarkColumn, &c.Watermark, &formatsJSON); err != nil {
 			return nil, err
 		}
 		c.Enabled = enabled != 0
+		if strings.TrimSpace(formatsJSON) != "" {
+			if err := json.Unmarshal([]byte(formatsJSON), &c.Formats); err != nil {
+				return nil, fmt.Errorf("decode connector formats: %w", err)
+			}
+		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -688,17 +699,24 @@ func (s *Store) GetConnector(id string) (*Connector, error) {
 	}
 	var c Connector
 	var enabled int
+	var formatsJSON string
 	err := s.db.QueryRow(`
 		SELECT id, name, kind, enabled, template_name, printer_id, address,
-		       interval_seconds, path, source_id, query, last_run, last_status, seen, watermark_column, watermark
+		       interval_seconds, path, source_id, query, last_run, last_status, seen,
+		       watermark_column, watermark, formats_json
 		FROM connectors WHERE id = ?
 	`, id).Scan(&c.ID, &c.Name, &c.Kind, &enabled, &c.Template, &c.PrinterID, &c.Address,
 		&c.IntervalSeconds, &c.Path, &c.SourceID, &c.Query, &c.LastRun, &c.LastStatus, &c.Seen,
-		&c.WatermarkColumn, &c.Watermark)
+		&c.WatermarkColumn, &c.Watermark, &formatsJSON)
 	if err != nil {
 		return nil, err
 	}
 	c.Enabled = enabled != 0
+	if strings.TrimSpace(formatsJSON) != "" {
+		if err := json.Unmarshal([]byte(formatsJSON), &c.Formats); err != nil {
+			return nil, fmt.Errorf("decode connector formats: %w", err)
+		}
+	}
 	return &c, nil
 }
 
@@ -717,11 +735,20 @@ func (s *Store) SaveConnector(c Connector) error {
 	if c.Enabled {
 		enabled = 1
 	}
+	formatsJSON := "{}"
+	if len(c.Formats) > 0 {
+		raw, err := json.Marshal(c.Formats)
+		if err != nil {
+			return fmt.Errorf("encode connector formats: %w", err)
+		}
+		formatsJSON = string(raw)
+	}
 	_, err := s.db.Exec(`
 		INSERT INTO connectors
 			(id, name, kind, enabled, template_name, printer_id, address, interval_seconds,
-			 path, source_id, query, last_run, last_status, seen, watermark_column, watermark, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 path, source_id, query, last_run, last_status, seen, watermark_column, watermark,
+			 formats_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			kind = excluded.kind,
@@ -735,10 +762,11 @@ func (s *Store) SaveConnector(c Connector) error {
 			query = excluded.query,
 			watermark_column = excluded.watermark_column,
 			watermark = excluded.watermark,
+			formats_json = excluded.formats_json,
 			updated_at = excluded.updated_at
 	`, c.ID, c.Name, c.Kind, enabled, c.Template, c.PrinterID, c.Address, c.IntervalSeconds,
 		c.Path, c.SourceID, c.Query, c.LastRun, c.LastStatus, c.Seen, c.WatermarkColumn, c.Watermark,
-		time.Now().UTC().Format(time.RFC3339Nano))
+		formatsJSON, time.Now().UTC().Format(time.RFC3339Nano))
 	return err
 }
 

@@ -86,7 +86,11 @@ func EnsureLayout(t *Template) {
 	if t == nil || t.Layout != nil {
 		return
 	}
-	t.Layout = &Layout{Media: "label", Orientation: "portrait", Columns: 1, Rows: 1}
+	orientation := "portrait"
+	if t.Size.WidthMM >= t.Size.HeightMM {
+		orientation = "landscape"
+	}
+	t.Layout = &Layout{Media: "label", Orientation: orientation, Columns: 1, Rows: 1}
 }
 
 // Normalized returns a layout with safe defaults for a label size.
@@ -100,6 +104,9 @@ func (l *Layout) Normalized(size Size) Layout {
 	}
 	if out.Orientation == "" {
 		out.Orientation = "portrait"
+		if size.WidthMM >= size.HeightMM {
+			out.Orientation = "landscape"
+		}
 	}
 	if out.MediaWidthMM <= 0 || out.MediaHeightMM <= 0 {
 		out.MediaWidthMM = size.WidthMM

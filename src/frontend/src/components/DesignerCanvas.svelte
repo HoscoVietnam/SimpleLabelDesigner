@@ -45,6 +45,15 @@
   }: Props = $props()
 
   const BASE_PX_PER_MM = 4
+
+  function cssVar(name: string, fallback: string): string {
+    if (typeof window === 'undefined') return fallback
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
+  }
+
+  function accentColor(): string {
+    return cssVar('--accent-base', tokens.accent.base)
+  }
   let host: HTMLDivElement
   let stage: Konva.Stage | undefined
   let paperGroup: Konva.Group | undefined
@@ -205,14 +214,14 @@
     rulerLayer.add(
       new Konva.Line({
         points: [ox, size - 2, ox + labelWidth() * scale, size - 2],
-        stroke: tokens.accent.base,
+        stroke: accentColor(),
         strokeWidth: 2,
         opacity: 0.8,
         listening: false,
       }),
       new Konva.Line({
         points: [size - 2, oy, size - 2, oy + labelHeight() * scale],
-        stroke: tokens.accent.base,
+        stroke: accentColor(),
         strokeWidth: 2,
         opacity: 0.8,
         listening: false,
@@ -617,7 +626,7 @@
         offsetY: nodeH / 2,
         rotation: el.rotation ?? 0,
         fill: 'rgba(0,0,0,0.001)',
-        stroke: selected ? tokens.selection.stroke : undefined,
+        stroke: selected ? accentColor() : undefined,
         strokeWidth: selected ? 1.5 : 0,
         strokeScaleEnabled: false,
         draggable: tool !== 'hand' && !el.locked && !groupFlag(el, 'locked'),
@@ -684,7 +693,7 @@
       if (!el) return
       const selected = el.id === selectedId || selectedIds.includes(el.id)
       const rect = node as Konva.Rect
-      rect.stroke(selected ? tokens.selection.stroke : 'rgba(0,0,0,0)')
+      rect.stroke(selected ? accentColor() : 'rgba(0,0,0,0)')
       rect.strokeWidth(selected ? 1.5 : 0)
     })
     rebuildHandles()
@@ -746,7 +755,7 @@
         width: size,
         height: size,
         fill: tokens.selection.handle,
-        stroke: tokens.selection.handleBorder,
+        stroke: accentColor(),
         strokeWidth: 1 / scale,
         cornerRadius: 1.5 / scale,
         hitStrokeWidth: 18 / scale,
@@ -801,7 +810,7 @@
       y: -h / 2 - 20 / scale,
       radius: 5 / scale,
       fill: tokens.selection.handle,
-      stroke: tokens.selection.handleBorder,
+      stroke: accentColor(),
       strokeWidth: 1 / scale,
       hitStrokeWidth: 16 / scale,
       draggable: true,
@@ -957,8 +966,8 @@
       y: pos.y,
       width: 0,
       height: 0,
-      fill: 'rgba(15,118,110,0.08)',
-      stroke: tokens.selection.stroke,
+      fill: cssVar('--marquee-fill', tokens.marquee.fill),
+      stroke: accentColor(),
       strokeWidth: 1,
       strokeScaleEnabled: false,
       dash: [4, 3],

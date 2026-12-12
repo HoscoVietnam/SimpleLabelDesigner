@@ -12,6 +12,7 @@ import (
 
 	"github.com/withcoresystem/sld/internal/store"
 	"github.com/withcoresystem/sld/pkg/dataset"
+	"github.com/withcoresystem/sld/pkg/formatdata"
 	"github.com/withcoresystem/sld/pkg/label"
 )
 
@@ -47,6 +48,9 @@ func (a *App) SaveConnector(c store.Connector) (*store.Connector, error) {
 		if current := a.CurrentTemplate(); current != nil {
 			c.Template = current.Name
 		}
+	}
+	if err := formatdata.Validate(c.Formats); err != nil {
+		return nil, err
 	}
 	if err := a.store.SaveConnector(c); err != nil {
 		return nil, err
@@ -196,15 +200,21 @@ func (a *App) runFileConnector(c *store.Connector) (string, error) {
 			_ = moveTo(path, filepath.Join(c.Path, "error"))
 			continue
 		}
+		rows, err := formatdata.Apply(table.Rows, c.Formats)
+		if err != nil {
+			seen[fingerprint] = true
+			_ = moveTo(path, filepath.Join(c.Path, "error"))
+			continue
+		}
 		tpl, err := a.templateFor(c)
 		if err != nil {
 			return "", err
 		}
-		if len(table.Rows) > 0 {
-			if _, err := a.PrintBatch(tpl, c.PrinterID, c.Address, 1, table.Rows); err != nil {
+		if len(rows) > 0 {
+			if _, err := a.PrintBatch(tpl, c.PrinterID, c.Address, 1, rows); err != nil {
 				return "", err
 			}
-			processed += len(table.Rows)
+			processed += len(rows)
 		}
 		seen[fingerprint] = true
 		_ = moveTo(path, filepath.Join(c.Path, "processed"))
@@ -245,12 +255,16 @@ func (a *App) runSQLConnector(c *store.Connector) (string, error) {
 		c.Seen = writeSeen(seen)
 		return "no new rows", nil
 	}
+	formattedRows, err := formatdata.Apply(newRows, c.Formats)
+	if err != nil {
+		return "", err
+	}
 	tpl, err := a.templateFor(c)
 	if err != nil {
 		return "", err
 	}
 	if a.store != nil {
-		for i, row := range newRows {
+		for i, row := range formattedRows {
 			hash, _ := rowHash(row)
 			key := "automation:" + c.ID + ":" + hash
 			job, duplicate, err := a.store.BeginPrintJob(key, "automation", tpl.Name, c.PrinterID)
@@ -277,7 +291,7 @@ func (a *App) runSQLConnector(c *store.Connector) (string, error) {
 			}
 			seen[hash] = true
 		}
-	} else if _, err := a.PrintBatch(tpl, c.PrinterID, c.Address, 1, newRows); err != nil {
+	} else if _, err := a.PrintBatch(tpl, c.PrinterID, c.Address, 1, formattedRows); err != nil {
 		return "", err
 	}
 	c.Seen = writeSeen(seen)

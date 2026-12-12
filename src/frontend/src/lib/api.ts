@@ -160,7 +160,7 @@ const mockApi: AppApi = {
       name: 'SLD',
       company: 'CORESYSTEM VN',
       product: 'Simple Label Designer',
-      version: '1.0.0',
+      version: '1.2.0',
       copyright: 'Copyright © 2026 CORESYSTEM VN',
       website: 'https://coresystem.vn',
       email: 'support@coresystem.vn',
@@ -181,6 +181,18 @@ const mockApi: AppApi = {
     next.id = `tpl_browser_${Date.now()}`
     next.name = 'Untitled'
     next.version = 1
+    next.size = { widthMm: 150, heightMm: 100 }
+    next.layout = {
+      media: 'label',
+      orientation: 'landscape',
+      mediaWidthMm: 0,
+      mediaHeightMm: 0,
+      margin: { top: 0, right: 0, bottom: 0, left: 0 },
+      columns: 1,
+      rows: 1,
+      gapXMm: 0,
+      gapYMm: 0,
+    }
     next.groups = []
     next.elements = []
     return next

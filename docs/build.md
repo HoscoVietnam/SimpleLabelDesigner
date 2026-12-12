@@ -105,10 +105,10 @@ src/dist/SLD-<version>-linux-x64.AppImage
 src/dist/examples/
 ```
 
-For SLD 1.1.0:
+For SLD 1.2.0:
 
 ```text
-src/dist/SLD-1.1.0-linux-x64.AppImage
+src/dist/SLD-1.2.0-linux-x64.AppImage
 ```
 
 The AppImage bundles GTK3, WebKitGTK 4.0 and the WebKit helper processes. It is

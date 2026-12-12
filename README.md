@@ -10,6 +10,10 @@ SLD is a free, local-first label designer and print workstation for factory,
 warehouse, retail and office labels — from small desktop printers to industrial
 Zebra/Honeywell-class devices.
 
+It is built around one rule: **SLD does label design and printing well; data
+comes from connectors.** Templates are portable JSON, printer profiles are
+configurable, and the source is public.
+
 ## Repository layout
 
 ```text
@@ -19,33 +23,35 @@ Zebra/Honeywell-class devices.
 ├── dist/                 release notes and checksums
 ├── docs/                 user manual, build guide, validation summary
 ├── docs/screenshots/     hero screenshot
-└── src/                  Go, Wails, frontend and build sources
+└── src/                  Go, Wails, frontend, examples and build sources
 ```
 
 The public repository contains source and user-facing documentation only.
 Internal engineering specifications are kept in the private repository.
 
-## What's new in 1.1.0
-
-- Template library with thumbnails, search, stable IDs and a configurable
-  folder shared by the GUI, CLI and Windows service.
-- New 1D symbologies: UPC-E, GS1-128, GS1 DataBar and GS1 DataBar Limited.
-- Export by **current record**, **record range** (for example 1–10) or **all
-  records**; batch ZIP names include the range and format.
-- Headless Windows service and system tray companion.
-- CLI commands for print, export, validate, printers and templates.
-- Custom printer profiles with native ZPL/TSPL or raster fallback.
-- Table editor improvements, canvas Select/Hand tools and middle-button pan.
-- One Windows installer that asks for per-user or all-users installation and
-  requests administrator approval only for all users.
-- Code 39 no longer adds the optional checksum, so scanner data matches the
-  entered value.
-
 ## Product model
 
-- **SLD** — standalone desktop app for Windows and Linux, local-first.
-- **SLD-Network** — optional all-in-one Linux server for central design,
-  storage, connectors, RBAC and centralized print control.
+- **SLD Desktop** — standalone Windows/Linux app. Local-first; no server needed.
+- **[SLD-Network](https://github.com/withcoresystem/SLD-Network)** — optional
+  all-in-one Linux server for central design, storage, connectors, RBAC and
+  centralized print control.
+
+Most users should start with SLD Desktop. SLD-Network is for organizations that
+need multi-user governance and centralized operations.
+
+## What's new in 1.2.0
+
+- **Accent color profiles** — Teal, Ocean, Violet, Rose, Amber and Graphite in
+  **Settings → Appearance**. The choice is stored per workstation.
+- **Landscape by default** — new documents start at 150 × 100 mm, landscape.
+  Existing templates keep their saved orientation.
+- **Connector data formats** — prepare text, numbers, dates, booleans,
+  concatenated fields and regex replacements before rows are bound to a label.
+  Formats are stored with the connector and edited from the SQL connector
+  panel.
+
+SLD Desktop 1.2.0 is feature-complete. Future updates focus on serious
+regressions, security and maintenance rather than new feature work.
 
 ## Features
 
@@ -53,14 +59,19 @@ Internal engineering specifications are kept in the private repository.
 
 - WYSIWYG designer with text, rich text, images, tables, shapes, lines,
   barcodes and QR codes.
-- 203/300/600 dpi output with Unicode/Vietnamese text, Noto Sans and system
-  fonts.
+- Six accent color profiles; light UI with theme-aware selection, rulers and
+  canvas controls.
+- 203/300/600 dpi output with Unicode/Vietnamese text, embedded Noto Sans,
+  system fonts and CJK fallback.
 - A4/A5/A6/A7/Letter, 4×6, 2×3…6×8 and custom label stock.
 - Portrait/landscape, margins, columns/rows, gaps, page preview and multi-up
   print.
 - Layers/groups, undo/redo, autosave and crash recovery.
-- Select and Hand tools; middle-button drag pans in any tool.
+- Select and Hand tools; middle-button pan; marquee and multi-select; 0.5 mm
+  snapping, align, nudge, copy/paste, rotate and flip.
 - Table editor with quick alignment, column/row sizing and Fit rows.
+- Document metadata, validation warnings, code/lot generator and
+  serial/date/time tokens.
 
 ### Barcodes
 
@@ -75,29 +86,39 @@ Internal engineering specifications are kept in the private repository.
 ### Data and printing
 
 - Data binding with `{{field}}` in text, rich text, barcodes and table cells.
-- CSV/TSV/JSON/XLSX import; SQLite and SQL Server read-only queries.
+- CSV/TSV/JSON/XLSX import; SQLite and SQL Server read-only queries with
+  encrypted passwords and optional TLS.
+- Connector data formats for text, numbers, dates, booleans, regex replacement
+  and concatenated fields. Formatting runs before template binding; the seen-row
+  filter and watermark still use the original row values.
+- File-watch and SQL-poll automations with seen-row/watermark tracking.
 - TCP 9100, Windows spooler, Linux USB and file test output.
 - Batch print, print history, duplicate-label warning and best-effort
   cancellation.
-- Custom printer profiles with multiple printers and media sizes.
-- Protocols: native ZPL, native TSPL and raster fallback.
+- Custom printer profiles with multiple printers, media sizes, calibration and
+  native ZPL/TSPL or raster fallback.
+- Idempotent print jobs for safe ERP/CLI retries.
 
 ### Automation and integration
 
-- File-watch and SQL-poll automations with seen-row/watermark tracking.
 - Local Integration API, disabled by default, bearer-token protected.
-- Print and batch endpoints with idempotency keys.
-- Headless CLI for production printing, export and validation.
-- Windows service `SLDService` plus tray status companion.
+- Single and batch print endpoints with idempotency keys.
+- Headless `sld-cli` for production printing, export, validation, printer
+  inspection and template management.
+- Windows service `SLDService` plus tray status companion for all-users
+  installations.
 
 ### Templates and export
 
-- Template metadata, tags, stable IDs and a searchable template library.
+- Template library with thumbnails, search, stable IDs and a configurable
+  folder shared by GUI, CLI and Windows service.
+- Template metadata, tags and document information.
 - ZPL/EPL/TSPL import into editable objects.
 - Export `.sld`, PNG, JPEG, SVG and vector PDF.
-- Multi-record PDF or ZIP of PNG/SVG/JPEG files.
-- Default ZIP names avoid collisions, for example
-  `shipping-label-4x6-all-svg.zip` or `shipping-label-4x6-1-10-svg.zip`.
+- Export the current record, a record range or all records.
+- Multi-record PDF or ZIP of PNG/SVG/JPEG files; ZIP names include the range
+  and format, for example `shipping-label-4x6-all-svg.zip` or
+  `shipping-label-4x6-1-10-svg.zip`.
 
 ## Quick start
 
@@ -121,14 +142,18 @@ WebView2 Runtime is required and handled by the installer.
 ### Linux
 
 ```bash
-chmod +x SLD-1.1.0-linux-x64.AppImage
-./SLD-1.1.0-linux-x64.AppImage
+chmod +x SLD-1.2.0-linux-x64.AppImage
+./SLD-1.2.0-linux-x64.AppImage
 # If FUSE is unavailable:
-./SLD-1.1.0-linux-x64.AppImage --appimage-extract-and-run
+./SLD-1.2.0-linux-x64.AppImage --appimage-extract-and-run
 ```
 
 The AppImage bundles GTK3, WebKitGTK 4.0 and helper processes. The host does not
-need WebKit development packages. glibc 2.34+ is required.
+need WebKit development packages. glibc 2.34+ is required. XWayland is used by
+default; set `SLD_USE_WAYLAND=1` to test native Wayland.
+
+Release downloads include `SHA256SUMS`; verify the AppImage and Windows setup
+before running them.
 
 ### First label
 
@@ -138,6 +163,31 @@ need WebKit development packages. glibc 2.34+ is required.
 4. Adjust the layout and click **Print**.
 
 See the [user manual](docs/manual.md) for the full workflow.
+
+## Headless CLI
+
+`sld-cli` uses the same template, dataset, render and print engine as the
+desktop app:
+
+```bash
+sld-cli print \
+  --template src/examples/shipping-label-4x6/shipping-label-4x6.sld \
+  --data src/examples/shipping-label-4x6/shipping-orders.xlsx \
+  --printer zebra-zpl-203 \
+  --index 1
+```
+
+Use `--all` for every record, `--address` to override the printer address,
+`--dry-run` to render without sending, `--idempotency-key` for safe ERP retries,
+and `--log` for JSON-lines batch logs. The Windows installer adds `bin` to
+`PATH`; the Linux build places the CLI next to the GUI binary.
+
+```bash
+sld-cli export \
+  --template src/examples/shipping-label-4x6/shipping-label-4x6.sld \
+  --data src/examples/shipping-label-4x6/shipping-orders.xlsx \
+  --format svg --output label.svg --index 1
+```
 
 ## Example templates
 
@@ -190,7 +240,8 @@ See [docs/build.md](docs/build.md) for details and output paths.
 - [User manual](docs/manual.md)
 - [Build & test](docs/build.md)
 - [Validation summary](docs/validation.md)
-- [Release notes 1.1.0](dist/RELEASE_NOTES.md)
+- [Release notes 1.2.0](dist/RELEASE_NOTES.md)
+- [SLD-Network server](https://github.com/withcoresystem/SLD-Network)
 - [License](LICENSE)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Trademark policy](TRADEMARKS.md)
@@ -212,6 +263,8 @@ proprietary code in this repository.
 - Linux AppImage is tested on Fedora, AlmaLinux, openSUSE and Debian.
 - Windows unsigned builds may be blocked by Smart App Control on Windows 11;
   Windows 10 has no SAC but SmartScreen/AppLocker/WDAC may apply.
-- Physical 600 dpi printer calibration, media sensors and physical scanner
-  testing for the newest symbologies still need real hardware.
+- Physical printer calibration, media sensors and vendor-specific drivers still
+  need testing on the actual printer.
+- SQL query results are capped at 1000 rows.
+- 1.2.0 is feature-complete; maintenance focuses on serious regressions.
 - macOS is out of scope.

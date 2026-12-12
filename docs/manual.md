@@ -38,14 +38,14 @@ Uninstalling keeps your templates and database in `%APPDATA%\SLD`.
 ### Linux
 
 ```bash
-chmod +x SLD-1.1.0-linux-x64.AppImage
-./SLD-1.1.0-linux-x64.AppImage
+chmod +x SLD-1.2.0-linux-x64.AppImage
+./SLD-1.2.0-linux-x64.AppImage
 ```
 
 If FUSE is not available:
 
 ```bash
-./SLD-1.1.0-linux-x64.AppImage --appimage-extract-and-run
+./SLD-1.2.0-linux-x64.AppImage --appimage-extract-and-run
 ```
 
 The AppImage bundles GTK3 and WebKitGTK; the host does not need WebKit
@@ -54,7 +54,11 @@ development packages.
 ## 3. First launch
 
 SLD starts with a blank label by default. This prevents an old template from
-reopening unexpectedly.
+reopening unexpectedly. New blank labels are 150 × 100 mm in landscape; existing
+templates keep their saved orientation.
+
+Choose an accent color in **Settings → Appearance**. The setting is stored on
+the current workstation.
 
 To start from an example:
 
@@ -129,6 +133,26 @@ Saved connections support:
 
 Queries run in a transaction that is rolled back. Use a read-only SQL login.
 The result is capped at 1000 rows per query.
+
+### Connector data formats
+
+A SQL connector can format each result column before the row is bound to the
+template. Open the connector, click **Load columns**, then choose a column and a
+format type:
+
+- **String** — trim, upper/lower/title case, maximum length, prefix, suffix and
+  default value.
+- **Number** — 0–10 decimals, thousands separator, decimal separator, prefix and
+  suffix.
+- **Date** — input layout (ISO/RFC3339, date, datetime, Unix or custom), output
+  layout, timezone, prefix and suffix.
+- **Boolean** — custom true/false labels.
+- **Regex** — pattern and replacement.
+- **Concat** — ordered fields joined by a separator.
+
+Formats are applied to a copy of each row before template binding. The seen-row
+filter and SQL watermark still use the original values. Formats are validated
+when you save the connector and stored in the local database.
 
 ### Field binding
 

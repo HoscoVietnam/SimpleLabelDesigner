@@ -24,6 +24,12 @@ func TestNewBlankTemplate(t *testing.T) {
 	if len(tpl.Elements) != 0 {
 		t.Fatalf("expected blank elements, got %d", len(tpl.Elements))
 	}
+	if tpl.Layout == nil || tpl.Layout.Orientation != "landscape" {
+		t.Fatalf("expected landscape default, got %#v", tpl.Layout)
+	}
+	if tpl.Size.WidthMM != 150 || tpl.Size.HeightMM != 100 {
+		t.Fatalf("expected 150x100 default, got %.1fx%.1f", tpl.Size.WidthMM, tpl.Size.HeightMM)
+	}
 	if tpl.ID == "" || tpl.ID == label.SampleTemplate().ID {
 		t.Fatalf("id = %q", tpl.ID)
 	}
@@ -41,5 +47,8 @@ func TestNewAppStartsBlank(t *testing.T) {
 	tpl := a.CurrentTemplate()
 	if tpl.Name != "Untitled" || len(tpl.Elements) != 0 {
 		t.Fatalf("startup template = %q with %d elements", tpl.Name, len(tpl.Elements))
+	}
+	if tpl.Layout == nil || tpl.Layout.Orientation != "landscape" {
+		t.Fatalf("startup orientation = %#v", tpl.Layout)
 	}
 }

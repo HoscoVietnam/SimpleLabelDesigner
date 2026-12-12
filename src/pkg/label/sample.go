@@ -122,9 +122,9 @@ func BlankTemplate() *Template {
 		ID:            NewTemplateID(),
 		Name:          "Untitled",
 		Version:       1,
-		Size:          Size{WidthMM: 100, HeightMM: 150},
+		Size:          Size{WidthMM: 150, HeightMM: 100},
 		DPI:           203,
-		Layout:        &Layout{Media: "label", Orientation: "portrait", Columns: 1, Rows: 1},
+		Layout:        &Layout{Media: "label", Orientation: "landscape", Columns: 1, Rows: 1},
 		Metadata:      &Metadata{CreatedAt: now, ModifiedAt: now},
 		Elements:      []Element{},
 	}

@@ -322,6 +322,28 @@ export interface DataTable {
   rows: Record<string, unknown>[]
 }
 
+export interface FieldFormat {
+  type?: 'string' | 'number' | 'date' | 'boolean' | 'concat' | ''
+  trim?: boolean
+  case?: 'upper' | 'lower' | 'title' | ''
+  maxLength?: number
+  prefix?: string
+  suffix?: string
+  default?: string
+  decimals?: number | null
+  thousands?: boolean
+  decimalSeparator?: string
+  dateInput?: string
+  dateFormat?: string
+  timezone?: string
+  trueLabel?: string
+  falseLabel?: string
+  pattern?: string
+  replacement?: string
+  fields?: string[]
+  separator?: string
+}
+
 export interface Connector {
   id: string
   name: string
@@ -338,6 +360,7 @@ export interface Connector {
   lastStatus: string
   watermarkColumn: string
   watermark: string
+  formats?: Record<string, FieldFormat>
 }
 
 export interface DataSource {

@@ -10,6 +10,9 @@ SLD là công cụ thiết kế và in nhãn miễn phí, local-first, dành cho
 kho, bán lẻ và văn phòng — từ máy in để bàn đến các dòng công nghiệp
 Zebra/Honeywell.
 
+Nguyên tắc: **SLD làm tốt việc thiết kế và in; dữ liệu do connector đưa vào.**
+Template là JSON, printer profile cấu hình được, source công khai.
+
 ## Cấu trúc repo
 
 ```text
@@ -19,81 +22,98 @@ Zebra/Honeywell.
 ├── dist/                 release notes và checksum
 ├── docs/                 hướng dẫn sử dụng, build, validation
 ├── docs/screenshots/     ảnh hero
-└── src/                  Go, Wails, frontend và build source
+└── src/                  Go, Wails, frontend, examples và build sources
 ```
 
 Public repo chỉ chứa source và tài liệu dành cho người dùng. Tài liệu đặc tả nội
 bộ được giữ ở repo private.
 
-## Có gì mới trong 1.1.0
-
-- Template library với thumbnail, tìm kiếm, ID ổn định và thư mục cấu hình
-  dùng chung cho GUI, CLI và Windows service.
-- Thêm mã 1D: UPC-E, GS1-128, GS1 DataBar và GS1 DataBar Limited.
-- Export theo **current record**, **record range** (ví dụ 1–10) hoặc **all
-  records**; tên ZIP batch có cả range và format.
-- Windows service headless và system tray companion.
-- CLI cho print, export, validate, printers và templates.
-- Custom printer profile với ZPL/TSPL native hoặc raster fallback.
-- Cải thiện table editor, Select/Hand tool và pan bằng chuột giữa.
-- Một installer Windows duy nhất, hỏi cài per-user hay all-users và chỉ xin
-  quyền admin khi chọn all-users.
-- Code 39 không còn thêm checksum tùy chọn, dữ liệu quét khớp với dữ liệu nhập.
-
 ## Mô hình sản phẩm
 
-- **SLD** — desktop app standalone cho Windows và Linux, local-first.
-- **SLD-Network** — AIO server Linux tùy chọn cho thiết kế tập trung, lưu trữ,
-  connector, RBAC và kiểm soát in.
+- **SLD Desktop** — ứng dụng standalone cho Windows/Linux. Local-first; không
+  cần server.
+- **[SLD-Network](https://github.com/withcoresystem/SLD-Network)** — server
+  Linux all-in-one tùy chọn cho thiết kế tập trung, lưu trữ, connector, RBAC và
+  kiểm soát in tập trung.
+
+Phần lớn người dùng nên bắt đầu với SLD Desktop. SLD-Network dành cho tổ chức
+cần quản trị nhiều người dùng và vận hành tập trung.
+
+## Có gì mới trong 1.2.0
+
+- **Profile màu giao diện** — Teal, Ocean, Violet, Rose, Amber và Graphite
+  trong **Settings → Appearance**. Lựa chọn được lưu theo từng máy.
+- **Mặc định landscape** — tài liệu mới mở ở 150 × 100 mm, hướng ngang.
+  Template cũ giữ orientation đã lưu.
+- **Data format cho connector** — chuẩn bị text, số, ngày, boolean, field ghép
+  và thay thế regex trước khi bind vào nhãn. Format lưu cùng connector và sửa
+  trong panel SQL connector.
+
+SLD Desktop 1.2.0 đã hoàn thiện tính năng. Các bản sau tập trung vào lỗi
+nghiêm trọng, bảo mật và bảo trì, không bổ sung tính năng lớn.
 
 ## Tính năng
 
 ### Thiết kế
 
 - Thiết kế WYSIWYG với text, rich text, ảnh, bảng, hình, đường, barcode và QR.
-- Xuất 203/300/600 dpi, hỗ trợ Unicode/tiếng Việt, font Noto Sans và font hệ
-  thống.
-- Khổ nhãn A4/A5/A6/A7/Letter, 4×6, 2×3…6×8 và khổ tùy chỉnh.
-- Portrait/landscape, margin, cột/dòng, khoảng cách, page preview, in multi-up.
+- Sáu profile màu; UI sáng với selection, ruler và canvas control theo theme.
+- Xuất 203/300/600 dpi, hỗ trợ Unicode/tiếng Việt, Noto Sans nhúng, font hệ
+  thống và fallback CJK.
+- Khổ A4/A5/A6/A7/Letter, 4×6, 2×3…6×8 và khổ tùy chỉnh.
+- Portrait/landscape, margin, cột/dòng, khoảng cách, page preview và in multi-up.
 - Layer/group, undo/redo, autosave và crash recovery.
-- Select và Hand tool; giữ chuột giữa để pan ở mọi tool.
+- Select và Hand tool; pan bằng chuột giữa; marquee và multi-select; snap 0.5 mm,
+  align, nudge, copy/paste, rotate và flip.
 - Table editor với quick alignment, chỉnh cột/dòng và Fit rows.
+- Metadata tài liệu, cảnh báo validation, code/lot generator và token
+  serial/date/time.
 
 ### Barcode
 
 - Code 128, GS1-128, Code 39, Code 93, EAN-13, EAN-8, UPC-A, UPC-E, ITF,
   ITF-14, Codabar, GS1 DataBar và GS1 DataBar Limited.
 - QR Code, Data Matrix, PDF417 và Aztec.
-- Tối ưu cho scanner: Code 39 không thêm checksum, Codabar tự thêm A–D nếu
-  thiếu, UPC-E vẫn là symbol UPC-E 8 số.
+- Tối ưu cho scanner: Code 39 không thêm checksum tùy chọn, Codabar tự thêm
+  A–D nếu thiếu, UPC-E vẫn là symbol UPC-E 8 số.
 - Help có hướng dẫn cấu hình scanner cho check digit, UPC-E expansion và
   symbology identifier.
 
 ### Dữ liệu và in
 
 - Bind dữ liệu `{{field}}` trong text, rich text, barcode và ô bảng.
-- Import CSV/TSV/JSON/XLSX; truy vấn read-only SQLite và SQL Server.
+- Import CSV/TSV/JSON/XLSX; truy vấn read-only SQLite và SQL Server với mật
+  khẩu mã hóa và TLS tùy chọn.
+- Data format cho connector: text, số, ngày, boolean, thay thế regex và field
+  ghép. Format chạy trước khi bind template; bộ lọc seen-row và watermark vẫn
+  dùng giá trị gốc của row.
+- Automation theo dõi thư mục và poll SQL, giữ seen-row/watermark.
 - In qua TCP 9100, Windows spooler, Linux USB hoặc file test.
-- In hàng loạt, lịch sử in, cảnh báo trùng nhãn, hủy phần còn lại.
-- Custom printer profile với nhiều máy in và khổ giấy.
-- Protocol: ZPL native, TSPL native và raster fallback.
+- In hàng loạt, lịch sử in, cảnh báo trùng nhãn và hủy phần còn lại.
+- Custom printer profile với nhiều máy in, khổ giấy, calibration và ZPL/TSPL
+  native hoặc raster fallback.
+- Print job idempotent cho ERP/CLI retry an toàn.
 
 ### Automation và tích hợp
 
-- Automation theo dõi thư mục và poll SQL, giữ seen/watermark.
 - Local Integration API, mặc định tắt, bảo vệ bằng bearer token.
-- Endpoint print/batch với idempotency key.
-- CLI headless cho in, export và validate.
-- Windows service `SLDService` và tray hiển thị trạng thái.
+- Endpoint print đơn lẻ và batch với idempotency key.
+- `sld-cli` headless cho in production, export, validate, xem printer và quản
+  lý template.
+- Windows service `SLDService` và tray hiển thị trạng thái cho bản cài
+  all-users.
 
 ### Template và export
 
-- Metadata template, tag, ID ổn định và template library có tìm kiếm.
+- Template library với thumbnail, tìm kiếm, ID ổn định và thư mục cấu hình
+  dùng chung cho GUI, CLI và Windows service.
+- Metadata template, tag và document information.
 - Import ZPL/EPL/TSPL thành object có thể sửa.
 - Export `.sld`, PNG, JPEG, SVG và vector PDF.
-- Multi-record PDF hoặc ZIP của PNG/SVG/JPEG.
-- Tên ZIP mặc định tránh trùng, ví dụ
-  `shipping-label-4x6-all-svg.zip` hoặc `shipping-label-4x6-1-10-svg.zip`.
+- Export record hiện tại, một khoảng record hoặc toàn bộ record.
+- Multi-record PDF hoặc ZIP của PNG/SVG/JPEG; tên ZIP có cả range và format,
+  ví dụ `shipping-label-4x6-all-svg.zip` hoặc
+  `shipping-label-4x6-1-10-svg.zip`.
 
 ## Bắt đầu nhanh
 
@@ -117,14 +137,18 @@ sẽ xử lý phần này.
 ### Linux
 
 ```bash
-chmod +x SLD-1.1.0-linux-x64.AppImage
-./SLD-1.1.0-linux-x64.AppImage
+chmod +x SLD-1.2.0-linux-x64.AppImage
+./SLD-1.2.0-linux-x64.AppImage
 # nếu máy thiếu FUSE:
-./SLD-1.1.0-linux-x64.AppImage --appimage-extract-and-run
+./SLD-1.2.0-linux-x64.AppImage --appimage-extract-and-run
 ```
 
 AppImage bundle GTK3, WebKitGTK 4.0 và helper processes. Máy host không cần cài
-WebKit development packages. Cần glibc 2.34+.
+WebKit development packages. Cần glibc 2.34+. Mặc định dùng XWayland; đặt
+`SLD_USE_WAYLAND=1` để test native Wayland.
+
+Bản phát hành có kèm `SHA256SUMS`; hãy kiểm tra AppImage và bộ cài Windows
+trước khi chạy.
 
 ### Nhãn đầu tiên
 
@@ -134,6 +158,30 @@ WebKit development packages. Cần glibc 2.34+.
 4. Chỉnh layout rồi bấm **Print**.
 
 Xem [hướng dẫn sử dụng](docs/manual.md) để biết đầy đủ quy trình.
+
+## Headless CLI
+
+`sld-cli` dùng cùng template, dataset, render và print engine với desktop app:
+
+```bash
+sld-cli print \
+  --template src/examples/shipping-label-4x6/shipping-label-4x6.sld \
+  --data src/examples/shipping-label-4x6/shipping-orders.xlsx \
+  --printer zebra-zpl-203 \
+  --index 1
+```
+
+Dùng `--all` cho mọi record, `--address` để override địa chỉ máy in, `--dry-run`
+để render mà không gửi, `--idempotency-key` cho ERP retry an toàn và `--log` để
+ghi batch log dạng JSON-lines. Installer Windows thêm `bin` vào `PATH`; bản
+Linux đặt CLI cạnh GUI binary.
+
+```bash
+sld-cli export \
+  --template src/examples/shipping-label-4x6/shipping-label-4x6.sld \
+  --data src/examples/shipping-label-4x6/shipping-orders.xlsx \
+  --format svg --output label.svg --index 1
+```
 
 ## Template mẫu
 
@@ -148,7 +196,7 @@ Tất cả ví dụ nằm trong `src/examples/`:
 
 ## Build và test
 
-Yêu cầu: Go 1.26+, Node.js 22+, Wails v2.17.x, NSIS cho installer Windows, và
+Yêu cầu: Go 1.26+, Node.js 22+, Wails v2.17.x, NSIS cho installer Windows và
 GTK3/WebKitGTK development packages cho build Linux.
 
 ```bash
@@ -186,7 +234,8 @@ Xem [docs/build.md](docs/build.md) để biết chi tiết và output path.
 - [Hướng dẫn sử dụng](docs/manual.md)
 - [Build & test](docs/build.md)
 - [Validation summary](docs/validation.md)
-- [Release notes 1.1.0](dist/RELEASE_NOTES.md)
+- [Release notes 1.2.0](dist/RELEASE_NOTES.md)
+- [SLD-Network server](https://github.com/withcoresystem/SLD-Network)
 - [License](LICENSE)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
 - [Trademark policy](TRADEMARKS.md)
@@ -207,6 +256,8 @@ proprietary trong repo này.
 - AppImage Linux đã test trên Fedora, AlmaLinux, openSUSE và Debian.
 - Build Windows chưa ký có thể bị Smart App Control trên Windows 11 chặn;
   Windows 10 không có SAC nhưng SmartScreen/AppLocker/WDAC vẫn có thể áp dụng.
-- Calibration máy in 600 dpi, cảm biến media và test scanner vật lý cho các
-  symbology mới vẫn cần thiết bị thật.
+- Calibration máy in, cảm biến media và driver riêng của hãng vẫn cần test trên
+  thiết bị thật.
+- Kết quả truy vấn SQL giới hạn 1000 row.
+- 1.2.0 đã hoàn thiện tính năng; bảo trì tập trung vào lỗi nghiêm trọng.
 - macOS ngoài phạm vi.

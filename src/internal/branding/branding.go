@@ -6,7 +6,7 @@ const (
 	Company      = "CORESYSTEM VN"
 	Product      = "Simple Label Designer"
 	ProductShort = "SLD"
-	Version      = "1.1.0"
+	Version      = "1.2.0"
 	Copyright    = "Copyright © 2026 CORESYSTEM VN"
 	Website      = "https://coresystem.vn"
 	Email        = "support@coresystem.vn"

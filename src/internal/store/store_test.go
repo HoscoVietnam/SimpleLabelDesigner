@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/withcoresystem/sld/pkg/formatdata"
 	"github.com/withcoresystem/sld/pkg/label"
 )
 
@@ -107,6 +108,10 @@ func TestConnectors(t *testing.T) {
 		ID: "conn_1", Name: "Drop folder", Kind: "file", Enabled: true,
 		Template: "demo", PrinterID: "zebra-zpl-203", IntervalSeconds: 15,
 		Path: "/tmp/drop",
+		Formats: map[string]formatdata.FieldFormat{
+			"Customer": {Type: "string", Trim: true, Case: "upper"},
+			"Qty":      {Type: "number", Thousands: true},
+		},
 	}
 	if err := s.SaveConnector(c); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -117,6 +122,9 @@ func TestConnectors(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].Name != c.Name || !list[0].Enabled || list[0].Kind != "file" {
 		t.Fatalf("list = %#v", list)
+	}
+	if len(list[0].Formats) != 2 || list[0].Formats["Customer"].Case != "upper" || !list[0].Formats["Qty"].Thousands {
+		t.Fatalf("formats = %#v", list[0].Formats)
 	}
 
 	if err := s.UpdateConnectorState(c.ID, "2026-01-01T00:00:00Z", "rows=3", `{"h":true}`, ""); err != nil {
